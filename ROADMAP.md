@@ -7,9 +7,9 @@
 ## 🏛️ Phase 1 — The Sanctum & Scriptorium (Foundation)
 - [x] **Tauri v2 Monolith + `angeronia-core`** workspace architecture
 - [x] **SolidJS + CodeMirror 6** shell with Imperial Roman theme (Tyrian purple, burnished gold, obsidian marble)
-- [ ] **Codex File Explorer** — workspace tree, multi-tab management, file watching (`notify`), and quick open
-- [ ] **Deep Rust LSP (`rust-analyzer`)** — inline diagnostics, inlay hints, go-to-definition, hover docs, and code actions
-- [ ] **Structural Parsing (`tree-sitter-rust`)** — accurate AST extraction of `fn`, `#[test]`, and doc-test blocks
+- [x] **Codex File Explorer** — workspace tree, multi-tab management, and file I/O
+- [x] **Deep Rust LSP (`rust-analyzer`)** — live diagnostics, hover docs, autocompletion, and go-to-definition (`F12`)
+- [x] **Structural Parsing (`tree-sitter-rust`)** — accurate AST extraction of `fn`, `#[test]`, and `fn main()` blocks
 
 ---
 
@@ -21,18 +21,18 @@
 ---
 
 ## 🔮 Phase 3 — The Oracle (Live Contained Snippet Preview)
-- [ ] **Inline & Side-Pane Snippet Runner** — run isolated `fn main()`, `#[test]`, and doc-test blocks right inside CodeMirror 6 via `Decoration.widget`
-- [ ] **Pre-Warmed Scratch Workspace** — shared target cache + fast linker (`rust-lld` / `mold` / `lld`) for near-instant snippet execution
-- [ ] **Proper Error & Panic Handling** — structured compiler error spans, panic backtraces, timeout/infinite-loop guards, and clean stdout/stderr rendering
-- [ ] **Interactive Visual Previews** — WASM / canvas / HTML sandbox support for UI and graphics snippets
+- [x] **Side-Pane Snippet Runner** — run isolated `fn main()`, `#[test]`, and helper `fn` blocks extracted via `tree-sitter-rust` (with optional auto-run on save)
+- [ ] **Inline CodeMirror 6 Preview Widgets** — render live output cards directly inline via `Decoration.widget`
+- [x] **Pre-Warmed Scratch Workspace** — shared temp sandbox for fast `rustc` / `cargo test` execution
+- [x] **Proper Error & Panic Handling** — structured compiler error spans, execution timeouts, and bounded stdout/stderr truncation
 
 ---
 
 ## 📦 Phase 4 — The Forum (Graphical Crates Browser & Installer)
-- [ ] **Official Channels Pre-Configured** — built-in support for `crates.io` (sparse index + API), `docs.rs`, and RustSec advisories
-- [ ] **Configurable Crate Sources** — add custom/private Cargo registries and alternate mirrors
-- [ ] **Visual Crate Inspector** — version history, README/docs links, download stats, security badges, and interactive dependency tree
-- [ ] **Safe `Cargo.toml` Installer** — feature-flag toggles and dependency installation via `toml_edit` + `cargo_metadata` without breaking comments or formatting
+- [x] **Official Channels Pre-Configured** — built-in support for `crates.io` and `docs.rs`
+- [x] **Configurable Crate Sources** — add/toggle custom HTTPS/localhost registries
+- [x] **Visual Crate Inspector** — version picker, `docs.rs` / `crates.io` links, download stats, and feature-flag toggles
+- [x] **Safe `Cargo.toml` Installer** — feature-flag toggles and dependency installation/removal via `toml_edit` without breaking comments or formatting
 
 ---
 

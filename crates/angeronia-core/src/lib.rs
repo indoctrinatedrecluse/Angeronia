@@ -1,5 +1,9 @@
 pub mod forge;
+pub mod forum;
 pub mod fs;
+pub mod logging;
+pub mod lsp;
+pub mod oracle;
 pub mod pty;
 
 use serde::Serialize;
@@ -24,6 +28,7 @@ pub fn get_sanctum_status() -> SanctumStatus {
             "The Oracle (Live Snippets)",
             "The Forum (Crates Browser)",
             "The Forge (Build & PTY)",
+            "Rust Analyzer (LSP)",
         ],
     }
 }

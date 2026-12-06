@@ -1,7 +1,9 @@
 import { createEffect, onCleanup, onMount } from "solid-js";
+import { invoke } from "@tauri-apps/api/core";
 import { EditorState } from "@codemirror/state";
 import {
   EditorView,
+  hoverTooltip,
   keymap,
   lineNumbers,
   highlightActiveLine,
@@ -14,6 +16,7 @@ import {
   HighlightStyle,
   syntaxHighlighting,
 } from "@codemirror/language";
+import { autocompletion, CompletionContext } from "@codemirror/autocomplete";
 import { tags } from "@lezer/highlight";
 
 export interface JumpTarget {
@@ -22,12 +25,27 @@ export interface JumpTarget {
   nonce: number;
 }
 
+interface LspCompletionItem {
+  label: string;
+  detail?: string;
+  kind?: number;
+  insert_text?: string;
+}
+
+interface LspLocation {
+  path: string;
+  line: number;
+  column: number;
+}
+
 interface CodeEditorProps {
   filePath: string;
   value: string;
+  lspActive?: boolean;
   jumpTo?: JumpTarget;
   onChange?: (value: string) => void;
   onSave?: () => void;
+  onGotoLocation?: (path: string, line: number, column: number) => void;
 }
 
 const imperialRomanTheme = EditorView.theme(
@@ -68,6 +86,15 @@ const imperialRomanTheme = EditorView.theme(
       backgroundColor: "rgba(229, 184, 75, 0.25)",
       outline: "1px solid #e5b84b",
     },
+    ".cm-tooltip": {
+      backgroundColor: "#140e22",
+      border: "1px solid #e5b84b",
+      color: "#f3ead8",
+      borderRadius: "6px",
+      padding: "6px 10px",
+      maxWidth: "480px",
+      fontSize: "12px",
+    },
   },
   { dark: true }
 );
@@ -91,6 +118,64 @@ export function CodeEditor(props: CodeEditorProps) {
   let view: EditorView | undefined;
   let currentLoadedPath = "";
 
+  const lspHoverExt = (filePath: string) =>
+    hoverTooltip(async (editorView, pos) => {
+      if (!props.lspActive || !filePath.endsWith(".rs")) return null;
+      const lineObj = editorView.state.doc.lineAt(pos);
+      const line = lineObj.number - 1;
+      const character = pos - lineObj.from;
+      try {
+        const text = await invoke<string | null>("lsp_hover", {
+          path: filePath,
+          line,
+          character,
+        });
+        if (!text) return null;
+        return {
+          pos,
+          above: true,
+          create() {
+            const dom = document.createElement("pre");
+            dom.style.margin = "0";
+            dom.style.whiteSpace = "pre-wrap";
+            dom.style.fontFamily = "'JetBrains Mono', monospace";
+            dom.textContent = text;
+            return { dom };
+          },
+        };
+      } catch {
+        return null;
+      }
+    });
+
+  const lspCompletionSource = (filePath: string) => async (ctx: CompletionContext) => {
+    if (!props.lspActive || !filePath.endsWith(".rs")) return null;
+    const word = ctx.matchBefore(/[\w:]+/);
+    if (!word && !ctx.explicit) return null;
+
+    const lineObj = ctx.state.doc.lineAt(ctx.pos);
+    const line = lineObj.number - 1;
+    const character = ctx.pos - lineObj.from;
+    try {
+      const items = await invoke<LspCompletionItem[]>("lsp_completion", {
+        path: filePath,
+        line,
+        character,
+      });
+      if (!items.length) return null;
+      return {
+        from: word ? word.from : ctx.pos,
+        options: items.map((item) => ({
+          label: item.label,
+          detail: item.detail,
+          apply: item.insert_text ?? item.label,
+        })),
+      };
+    } catch {
+      return null;
+    }
+  };
+
   const buildState = (doc: string, filePath: string) => {
     const isRust = filePath.endsWith(".rs");
     const extensions = [
@@ -101,11 +186,31 @@ export function CodeEditor(props: CodeEditorProps) {
       bracketMatching(),
       imperialRomanTheme,
       syntaxHighlighting(imperialHighlightStyle),
+      lspHoverExt(filePath),
+      autocompletion({ override: [lspCompletionSource(filePath)] }),
       keymap.of([
         {
           key: "Mod-s",
           run: () => {
             props.onSave?.();
+            return true;
+          },
+        },
+        {
+          key: "F12",
+          run: (editorView) => {
+            if (!props.lspActive || !filePath.endsWith(".rs")) return false;
+            const pos = editorView.state.selection.main.head;
+            const lineObj = editorView.state.doc.lineAt(pos);
+            invoke<LspLocation | null>("lsp_goto_definition", {
+              path: filePath,
+              line: lineObj.number - 1,
+              character: pos - lineObj.from,
+            })
+              .then((loc) => {
+                if (loc) props.onGotoLocation?.(loc.path, loc.line, loc.column);
+              })
+              .catch(() => {});
             return true;
           },
         },

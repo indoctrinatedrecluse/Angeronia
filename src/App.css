@@ -226,7 +226,7 @@ body,
 /* Main Workspace */
 .sanctum-body {
   display: grid;
-  grid-template-columns: 58px 250px 1fr;
+  grid-template-columns: 58px 235px 1fr 370px;
   min-height: 0;
 }
 
@@ -629,4 +629,280 @@ body,
   align-items: center;
   gap: 6px;
   color: var(--emerald);
+}
+
+.lsp-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--gold-bright);
+  max-width: 48vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Right Oracle / Forum / Logs Column */
+.oracle-column {
+  display: flex;
+  flex-direction: column;
+  background: var(--marble-panel);
+  border-left: 1px solid var(--gold-dim);
+  min-height: 0;
+}
+
+.oracle-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px;
+}
+
+.side-panel-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.side-panel-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ornate-card {
+  padding: 12px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, rgba(30, 19, 49, 0.92), rgba(14, 10, 24, 0.96));
+  border: 1px solid var(--gold-dim);
+  box-shadow: inset 0 1px 0 rgba(247, 216, 124, 0.14);
+}
+
+.ornate-card h3 {
+  font-family: "Cinzel", "Georgia", serif;
+  font-size: 12.5px;
+  color: var(--gold-bright);
+  margin-bottom: 6px;
+  letter-spacing: 0.05em;
+}
+
+.ornate-card p {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--parchment-muted);
+}
+
+.badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.gold-badge {
+  font-size: 10.5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--gold-dim);
+  background: rgba(229, 184, 75, 0.12);
+  color: var(--gold-bright);
+}
+
+.oracle-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.oracle-fn-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: none;
+  background: transparent;
+  color: var(--parchment);
+  cursor: pointer;
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.oracle-fn-link:hover strong {
+  color: var(--gold-bright);
+  text-decoration: underline;
+}
+
+.oracle-result {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(229, 184, 75, 0.16);
+}
+
+.oracle-result-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  margin-bottom: 6px;
+}
+
+.status-ok {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--emerald);
+  font-weight: 600;
+}
+
+.status-err {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.oracle-stdout,
+.oracle-stderr {
+  margin-top: 6px;
+  padding: 8px;
+  border-radius: 6px;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 11.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.oracle-stdout {
+  background: rgba(52, 211, 153, 0.08);
+  border: 1px solid rgba(52, 211, 153, 0.25);
+  color: #a7f3d0;
+}
+
+.oracle-stderr {
+  background: rgba(248, 113, 113, 0.08);
+  border: 1px solid rgba(248, 113, 113, 0.25);
+  color: #fecaca;
+}
+
+.oracle-diag-links {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.diag-mini-btn {
+  text-align: left;
+  padding: 5px 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(248, 113, 113, 0.3);
+  background: rgba(159, 18, 57, 0.18);
+  color: #fecaca;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+/* Forum Controls */
+.forum-search-row {
+  display: flex;
+  gap: 6px;
+}
+
+.imperial-input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--gold-dim);
+  background: #0c0815;
+  color: var(--parchment);
+  font-size: 12px;
+  outline: none;
+}
+
+.imperial-input:focus {
+  border-color: var(--gold);
+}
+
+.forum-sources-list,
+.forum-add-source,
+.installed-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.source-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--parchment);
+}
+
+.forum-install-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.feature-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 10px;
+}
+
+.feature-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--gold-dim);
+  background: rgba(14, 10, 22, 0.8);
+  color: var(--parchment-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.feature-chip.active {
+  border-color: var(--gold);
+  background: rgba(107, 33, 168, 0.35);
+  color: var(--gold-bright);
+}
+
+.forum-banner {
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.forum-banner.error {
+  background: rgba(248, 113, 113, 0.14);
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  color: #fecaca;
+}
+
+.forum-banner.ok {
+  background: rgba(52, 211, 153, 0.14);
+  border: 1px solid rgba(52, 211, 153, 0.35);
+  color: #a7f3d0;
+}
+
+.installed-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: rgba(10, 6, 18, 0.65);
+  font-size: 12px;
 }

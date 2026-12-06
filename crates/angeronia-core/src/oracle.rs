@@ -1,0 +1,488 @@
+use crate::logging::{log_event, truncate_bounded};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::{Duration, Instant};
+use tokio::process::Command;
+use tree_sitter::{Node, Parser};
+
+const ORACLE_TIMEOUT_SECS: u64 = 6;
+const MAX_ORACLE_OUTPUT_CHARS: usize = 8192;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum OracleSnippetKind {
+    Main,
+    Test,
+    Function,
+}
+
+/// A contained Rust snippet detected by `tree-sitter-rust`.
+#[derive(Debug, Clone, Serialize)]
+pub struct OracleSnippet {
+    pub id: String,
+    pub name: String,
+    pub kind: OracleSnippetKind,
+    pub start_line: u32,
+    pub end_line: u32,
+    pub has_params: bool,
+    pub is_async: bool,
+    pub code: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct OracleDiagnostic {
+    pub level: String,
+    pub message: String,
+    pub line: Option<u32>,
+    pub column: Option<u32>,
+}
+
+/// Result of compiling and executing a contained snippet in The Oracle.
+#[derive(Debug, Clone, Serialize)]
+pub struct OracleRunResult {
+    pub snippet_id: String,
+    pub success: bool,
+    pub timed_out: bool,
+    pub stdout: String,
+    pub stderr: String,
+    pub diagnostics: Vec<OracleDiagnostic>,
+    pub duration_ms: u128,
+}
+
+/// Extracts top-level `fn main()`, `#[test]`, and helper functions using `tree-sitter-rust`.
+pub fn extract_snippets(source: &str) -> Result<Vec<OracleSnippet>, String> {
+    let mut parser = Parser::new();
+    parser
+        .set_language(&tree_sitter_rust::LANGUAGE.into())
+        .map_err(|e| format!("Failed to load tree-sitter-rust grammar: {e}"))?;
+
+    let tree = parser
+        .parse(source, None)
+        .ok_or_else(|| "tree-sitter failed to parse Rust source".to_string())?;
+
+    let root = tree.root_node();
+    let bytes = source.as_bytes();
+    let mut snippets = Vec::new();
+    let mut cursor = root.walk();
+
+    for child in root.children(&mut cursor) {
+        if child.kind() != "function_item" {
+            continue;
+        }
+
+        let name = child
+            .child_by_field_name("name")
+            .and_then(|n| n.utf8_text(bytes).ok())
+            .unwrap_or("anonymous")
+            .to_string();
+
+        let code = child
+            .utf8_text(bytes)
+            .unwrap_or_default()
+            .to_string();
+
+        let has_params = child
+            .child_by_field_name("parameters")
+            .map(|p| p.named_child_count() > 0)
+            .unwrap_or(false);
+
+        let is_async = code.trim_start().starts_with("async ");
+        let is_test = has_test_attribute(child, bytes);
+
+        let kind = if name == "main" {
+            OracleSnippetKind::Main
+        } else if is_test {
+            OracleSnippetKind::Test
+        } else {
+            OracleSnippetKind::Function
+        };
+
+        let start_line = (child.start_position().row as u32) + 1;
+        let end_line = (child.end_position().row as u32) + 1;
+
+        snippets.push(OracleSnippet {
+            id: format!("{name}:{start_line}"),
+            name,
+            kind,
+            start_line,
+            end_line,
+            has_params,
+            is_async,
+            code,
+        });
+    }
+
+    Ok(snippets)
+}
+
+fn has_test_attribute(fn_node: Node, bytes: &[u8]) -> bool {
+    let mut prev = fn_node.prev_sibling();
+    while let Some(node) = prev {
+        if node.kind() == "attribute_item" {
+            if let Ok(text) = node.utf8_text(bytes)
+                && text.contains("test")
+            {
+                return true;
+            }
+            prev = node.prev_sibling();
+        } else if node.kind() == "line_comment" || node.kind() == "block_comment" {
+            prev = node.prev_sibling();
+        } else {
+            break;
+        }
+    }
+    false
+}
+
+/// Runs a contained snippet with timeout protection, bounded output, and structured diagnostics.
+pub async fn run_oracle_snippet(
+    source: &str,
+    snippet_id: &str,
+    workspace_root: Option<&Path>,
+) -> OracleRunResult {
+    let start = Instant::now();
+    let snippets = match extract_snippets(source) {
+        Ok(s) => s,
+        Err(err) => {
+            log_event("ERROR", "oracle", &err);
+            return OracleRunResult {
+                snippet_id: snippet_id.to_string(),
+                success: false,
+                timed_out: false,
+                stdout: String::new(),
+                stderr: truncate_bounded(&err, MAX_ORACLE_OUTPUT_CHARS),
+                diagnostics: Vec::new(),
+                duration_ms: start.elapsed().as_millis(),
+            };
+        }
+    };
+
+    let Some(target) = snippets.into_iter().find(|s| s.id == snippet_id) else {
+        return OracleRunResult {
+            snippet_id: snippet_id.to_string(),
+            success: false,
+            timed_out: false,
+            stdout: String::new(),
+            stderr: format!("Snippet '{snippet_id}' not found in active buffer."),
+            diagnostics: Vec::new(),
+            duration_ms: start.elapsed().as_millis(),
+        };
+    };
+
+    // If it's a #[test] inside a Cargo workspace, run it via `cargo test <name> -- --exact --nocapture`
+    if target.kind == OracleSnippetKind::Test
+        && let Some(root) = workspace_root
+        && root.join("Cargo.toml").exists()
+    {
+        return run_workspace_test(root, &target.name, snippet_id, start).await;
+    }
+
+    run_isolated_rustc(source, &target, start).await
+}
+
+async fn run_workspace_test(
+    root: &Path,
+    test_name: &str,
+    snippet_id: &str,
+    start: Instant,
+) -> OracleRunResult {
+    let mut cmd = Command::new("cargo");
+    cmd.args(["test", test_name, "--", "--exact", "--nocapture"])
+        .current_dir(root)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    execute_with_timeout(cmd, snippet_id, start).await
+}
+
+async fn run_isolated_rustc(
+    full_source: &str,
+    target: &OracleSnippet,
+    start: Instant,
+) -> OracleRunResult {
+    let sandbox_dir = oracle_sandbox_dir();
+    if let Err(e) = fs::create_dir_all(&sandbox_dir) {
+        let msg = format!("Failed to create Oracle sandbox: {e}");
+        log_event("ERROR", "oracle", &msg);
+        return OracleRunResult {
+            snippet_id: target.id.clone(),
+            success: false,
+            timed_out: false,
+            stdout: String::new(),
+            stderr: msg,
+            diagnostics: Vec::new(),
+            duration_ms: start.elapsed().as_millis(),
+        };
+    }
+
+    let harness_src = build_harness_source(full_source, target);
+    let src_path = sandbox_dir.join("oracle_snippet.rs");
+    let bin_path = sandbox_dir.join(if cfg!(windows) {
+        "oracle_snippet.exe"
+    } else {
+        "oracle_snippet"
+    });
+
+    if let Err(e) = fs::write(&src_path, harness_src) {
+        let msg = format!("Failed to write Oracle harness: {e}");
+        log_event("ERROR", "oracle", &msg);
+        return OracleRunResult {
+            snippet_id: target.id.clone(),
+            success: false,
+            timed_out: false,
+            stdout: String::new(),
+            stderr: msg,
+            diagnostics: Vec::new(),
+            duration_ms: start.elapsed().as_millis(),
+        };
+    }
+
+    let compile_out = tokio::time::timeout(
+        Duration::from_secs(ORACLE_TIMEOUT_SECS * 2),
+        Command::new("rustc")
+            .args(["--edition", "2024", "--error-format=json"])
+            .arg(&src_path)
+            .arg("-o")
+            .arg(&bin_path)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output(),
+    )
+    .await;
+
+    let compile_res = match compile_out {
+        Ok(Ok(out)) => out,
+        Ok(Err(e)) => {
+            let msg = format!("Failed to invoke rustc: {e}");
+            log_event("ERROR", "oracle", &msg);
+            return OracleRunResult {
+                snippet_id: target.id.clone(),
+                success: false,
+                timed_out: false,
+                stdout: String::new(),
+                stderr: msg,
+                diagnostics: Vec::new(),
+                duration_ms: start.elapsed().as_millis(),
+            };
+        }
+        Err(_) => {
+            return OracleRunResult {
+                snippet_id: target.id.clone(),
+                success: false,
+                timed_out: true,
+                stdout: String::new(),
+                stderr: "Oracle compilation timed out.".to_string(),
+                diagnostics: Vec::new(),
+                duration_ms: start.elapsed().as_millis(),
+            };
+        }
+    };
+
+    if !compile_res.status.success() {
+        let raw_err = String::from_utf8_lossy(&compile_res.stderr);
+        let (diagnostics, rendered_lines) = parse_rustc_json_diagnostics(&raw_err);
+        let stderr_text = if rendered_lines.is_empty() {
+            raw_err.to_string()
+        } else {
+            rendered_lines.join("\n")
+        };
+
+        return OracleRunResult {
+            snippet_id: target.id.clone(),
+            success: false,
+            timed_out: false,
+            stdout: String::new(),
+            stderr: truncate_bounded(&stderr_text, MAX_ORACLE_OUTPUT_CHARS),
+            diagnostics,
+            duration_ms: start.elapsed().as_millis(),
+        };
+    }
+
+    let mut run_cmd = Command::new(&bin_path);
+    run_cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    execute_with_timeout(run_cmd, &target.id, start).await
+}
+
+fn build_harness_source(full_source: &str, target: &OracleSnippet) -> String {
+    if target.kind == OracleSnippetKind::Main {
+        return full_source.to_string();
+    }
+
+    if !target.has_params && !target.is_async {
+        if full_source.contains("fn main(") {
+            // Strip existing fn main so we can invoke the targeted function cleanly
+            let mut stripped = full_source.to_string();
+            if let Some(idx) = stripped.find("fn main(") {
+                stripped.truncate(idx);
+            }
+            format!(
+                "{stripped}\nfn main() {{\n    let _oracle_res = {}();\n    println!(\"{{_oracle_res:?}}\");\n}}\n",
+                target.name
+            )
+        } else {
+            format!(
+                "{full_source}\nfn main() {{\n    let _oracle_res = {}();\n    println!(\"{{_oracle_res:?}}\");\n}}\n",
+                target.name
+            )
+        }
+    } else {
+        // Function requires arguments or async runtime; compile-check with empty main
+        if full_source.contains("fn main(") {
+            full_source.to_string()
+        } else {
+            format!(
+                "{full_source}\nfn main() {{\n    println!(\"Oracle compiled '{}' (requires arguments or async runtime to invoke).\");\n}}\n",
+                target.name
+            )
+        }
+    }
+}
+
+async fn execute_with_timeout(
+    mut cmd: Command,
+    snippet_id: &str,
+    start: Instant,
+) -> OracleRunResult {
+    let child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            let msg = format!("Oracle execution failed to spawn: {e}");
+            log_event("ERROR", "oracle", &msg);
+            return OracleRunResult {
+                snippet_id: snippet_id.to_string(),
+                success: false,
+                timed_out: false,
+                stdout: String::new(),
+                stderr: msg,
+                diagnostics: Vec::new(),
+                duration_ms: start.elapsed().as_millis(),
+            };
+        }
+    };
+
+    let pid = child.id();
+    match tokio::time::timeout(Duration::from_secs(ORACLE_TIMEOUT_SECS), child.wait_with_output()).await {
+        Ok(Ok(output)) => OracleRunResult {
+            snippet_id: snippet_id.to_string(),
+            success: output.status.success(),
+            timed_out: false,
+            stdout: truncate_bounded(
+                &String::from_utf8_lossy(&output.stdout),
+                MAX_ORACLE_OUTPUT_CHARS,
+            ),
+            stderr: truncate_bounded(
+                &String::from_utf8_lossy(&output.stderr),
+                MAX_ORACLE_OUTPUT_CHARS,
+            ),
+            diagnostics: Vec::new(),
+            duration_ms: start.elapsed().as_millis(),
+        },
+        Ok(Err(e)) => OracleRunResult {
+            snippet_id: snippet_id.to_string(),
+            success: false,
+            timed_out: false,
+            stdout: String::new(),
+            stderr: truncate_bounded(&format!("Execution error: {e}"), MAX_ORACLE_OUTPUT_CHARS),
+            diagnostics: Vec::new(),
+            duration_ms: start.elapsed().as_millis(),
+        },
+        Err(_) => {
+            if let Some(pid) = pid {
+                #[cfg(windows)]
+                let _ = Command::new("taskkill")
+                    .args(["/PID", &pid.to_string(), "/T", "/F"])
+                    .output()
+                    .await;
+                #[cfg(not(windows))]
+                let _ = Command::new("kill")
+                    .args(["-KILL", &pid.to_string()])
+                    .output()
+                    .await;
+            }
+            OracleRunResult {
+                snippet_id: snippet_id.to_string(),
+                success: false,
+                timed_out: true,
+                stdout: String::new(),
+                stderr: format!("Oracle execution timed out after {ORACLE_TIMEOUT_SECS}s."),
+                diagnostics: Vec::new(),
+                duration_ms: start.elapsed().as_millis(),
+            }
+        }
+    }
+}
+
+fn parse_rustc_json_diagnostics(raw: &str) -> (Vec<OracleDiagnostic>, Vec<String>) {
+    let mut diags = Vec::new();
+    let mut rendered = Vec::new();
+
+    for line in raw.lines() {
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        let level = val
+            .get("level")
+            .and_then(|v| v.as_str())
+            .unwrap_or("error")
+            .to_string();
+        let message = val
+            .get("message")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        if let Some(r) = val.get("rendered").and_then(|v| v.as_str()) {
+            rendered.push(r.to_string());
+        }
+        let span = val
+            .get("spans")
+            .and_then(|s| s.as_array())
+            .and_then(|arr| arr.first());
+        let line_num = span
+            .and_then(|s| s.get("line_start"))
+            .and_then(|l| l.as_u64())
+            .map(|l| l as u32);
+        let col_num = span
+            .and_then(|s| s.get("column_start"))
+            .and_then(|c| c.as_u64())
+            .map(|c| c as u32);
+
+        if !message.is_empty() {
+            diags.push(OracleDiagnostic {
+                level,
+                message,
+                line: line_num,
+                column: col_num,
+            });
+        }
+    }
+
+    (diags, rendered)
+}
+
+fn oracle_sandbox_dir() -> PathBuf {
+    std::env::temp_dir().join("angeronia-oracle-sandbox")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_main_test_and_helper_functions() {
+        let src = r#"
+fn helper() -> i32 { 42 }
+
+#[test]
+fn checks_math() { assert_eq!(helper(), 42); }
+
+fn main() { println!("{}", helper()); }
+"#;
+        let snippets = extract_snippets(src).expect("should parse rust");
+        assert_eq!(snippets.len(), 3);
+        assert_eq!(snippets[0].kind, OracleSnippetKind::Function);
+        assert_eq!(snippets[1].kind, OracleSnippetKind::Test);
+        assert_eq!(snippets[2].kind, OracleSnippetKind::Main);
+    }
+}

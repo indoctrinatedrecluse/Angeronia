@@ -1,4 +1,4 @@
-import { createSignal, For, onMount, Show } from "solid-js";
+import { createEffect, createSignal, For, onMount, Show } from "solid-js";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
@@ -12,16 +12,25 @@ import {
   Square,
   Terminal as TerminalIcon,
   AlertTriangle,
-  ScrollText,
   FileCode2,
   X,
   RotateCw,
   ShieldCheck,
+  Package,
+  ShieldAlert,
+  Cpu,
 } from "lucide-solid";
 import angeroniaIcon from "./assets/angeronia-icon.png";
 import { CodeEditor, JumpTarget } from "./components/CodeEditor";
 import { FileTree, WorkspaceNode } from "./components/FileTree";
 import { TerminalPanel } from "./components/TerminalPanel";
+import {
+  OraclePanel,
+  OracleRunResult,
+  OracleSnippet,
+} from "./components/OraclePanel";
+import { ForumPanel } from "./components/ForumPanel";
+import { BoundedLogEntry, LogsPanel } from "./components/LogsPanel";
 import "./App.css";
 
 interface SanctumStatus {
@@ -43,6 +52,7 @@ interface OpenTab {
   name: string;
   content: string;
   savedContent: string;
+  version: number;
 }
 
 interface ForgeDiagnostic {
@@ -52,12 +62,30 @@ interface ForgeDiagnostic {
   line?: number;
   column?: number;
   rendered?: string;
+  source?: "cargo" | "lsp";
 }
 
 interface LogLine {
   text: string;
   kind: "stdout" | "stderr" | "cmd" | "ok" | "err";
 }
+
+interface LspStatus {
+  available: boolean;
+  running: boolean;
+  message: string;
+}
+
+interface LspDiagnosticItem {
+  severity: string;
+  message: string;
+  line: number;
+  column: number;
+}
+
+type LspEvent =
+  | { kind: "status"; available: boolean; running: boolean; message: string }
+  | { kind: "diagnostics"; path: string; diagnostics: LspDiagnosticItem[] };
 
 type ForgeEvent =
   | { kind: "started"; command: string }
@@ -75,6 +103,7 @@ type ForgeEvent =
   | { kind: "finished"; success: boolean; code: number; duration_ms: number };
 
 type ForgeTab = "terminal" | "diagnostics" | "output";
+type RightPillar = "oracle" | "forum" | "logs";
 
 export function App() {
   const [status, setStatus] = createSignal<SanctumStatus>({
@@ -94,10 +123,13 @@ export function App() {
   const [activeTabPath, setActiveTabPath] = createSignal<string | null>(null);
   const [jumpTarget, setJumpTarget] = createSignal<JumpTarget | undefined>();
 
+  const [rightPillar, setRightPillar] = createSignal<RightPillar>("oracle");
   const [forgeTab, setForgeTab] = createSignal<ForgeTab>("diagnostics");
   const [forgeRunning, setForgeRunning] = createSignal(false);
   const [logs, setLogs] = createSignal<LogLine[]>([]);
-  const [diagnostics, setDiagnostics] = createSignal<ForgeDiagnostic[]>([]);
+  const [cargoDiagnostics, setCargoDiagnostics] = createSignal<ForgeDiagnostic[]>([]);
+  const [lspDiagnostics, setLspDiagnostics] = createSignal<Record<string, ForgeDiagnostic[]>>({});
+
   const [ptyNonce, setPtyNonce] = createSignal(0);
   const [ptyClearNonce, setPtyClearNonce] = createSignal(0);
   const [tuiCapture, setTuiCapture] = createSignal(true);
@@ -106,10 +138,36 @@ export function App() {
     rows: 24,
   });
 
+  // Oracle state
+  const [oracleSnippets, setOracleSnippets] = createSignal<OracleSnippet[]>([]);
+  const [oracleResults, setOracleResults] = createSignal<Record<string, OracleRunResult>>({});
+  const [oracleRunningId, setOracleRunningId] = createSignal<string | null>(null);
+  const [oracleAutoRun, setOracleAutoRun] = createSignal(false);
+
+  // LSP state
+  const [lspStatus, setLspStatus] = createSignal<LspStatus>({
+    available: false,
+    running: false,
+    message: "LSP idle — open a Rust workspace",
+  });
+
+  // Bounded Sanctum logs
+  const [sanctumLogs, setSanctumLogs] = createSignal<BoundedLogEntry[]>([]);
+
+  const refreshSanctumLogs = async () => {
+    try {
+      const entries = await invoke<BoundedLogEntry[]>("get_sanctum_logs");
+      setSanctumLogs(entries);
+    } catch {
+      // Ignore outside Tauri
+    }
+  };
+
   onMount(async () => {
     try {
       const res = await invoke<SanctumStatus>("sanctum_status");
       setStatus(res);
+      await refreshSanctumLogs();
     } catch {
       // Standalone browser preview fallback
     }
@@ -117,12 +175,75 @@ export function App() {
 
   const activeTab = () => tabs().find((t) => t.path === activeTabPath()) ?? null;
 
+  // Dynamically extract Oracle snippets when active Rust buffer changes
+  let extractTimer: number | undefined;
+  createEffect(() => {
+    const tab = activeTab();
+    window.clearTimeout(extractTimer);
+    if (!tab || !tab.path.endsWith(".rs")) {
+      setOracleSnippets([]);
+      return;
+    }
+    const content = tab.content;
+    extractTimer = window.setTimeout(async () => {
+      try {
+        const snips = await invoke<OracleSnippet[]>("oracle_extract_snippets", {
+          source: content,
+        });
+        setOracleSnippets(snips);
+      } catch {
+        setOracleSnippets([]);
+      }
+    }, 220);
+  });
+
+  const combinedDiagnostics = (): ForgeDiagnostic[] => {
+    const lspAll = Object.values(lspDiagnostics()).flat();
+    return [...cargoDiagnostics(), ...lspAll];
+  };
+
+  const startLspForWorkspace = async (root: string) => {
+    const channel = new Channel<LspEvent>();
+    channel.onmessage = (ev) => {
+      if (ev.kind === "status") {
+        setLspStatus({
+          available: ev.available,
+          running: ev.running,
+          message: ev.message,
+        });
+      } else if (ev.kind === "diagnostics") {
+        const mapped: ForgeDiagnostic[] = ev.diagnostics.map((d) => ({
+          level: d.severity,
+          message: d.message,
+          file: ev.path,
+          line: d.line,
+          column: d.column,
+          source: "lsp",
+        }));
+        setLspDiagnostics((prev) => ({ ...prev, [ev.path]: mapped }));
+      }
+    };
+
+    try {
+      const st = await invoke<LspStatus>("lsp_start", { root, onEvent: channel });
+      setLspStatus(st);
+    } catch (err) {
+      setLspStatus({
+        available: false,
+        running: false,
+        message: String(err),
+      });
+    }
+  };
+
   const loadWorkspace = async (root: string) => {
     setWorkspaceRoot(root);
     setTabs([]);
     setActiveTabPath(null);
-    setDiagnostics([]);
+    setCargoDiagnostics([]);
+    setLspDiagnostics({});
     setLogs([]);
+    setOracleResults({});
 
     const [nodes, info] = await Promise.all([
       invoke<WorkspaceNode[]>("open_workspace_tree", { root }),
@@ -133,6 +254,30 @@ export function App() {
     setCargoInfo(info);
     setSelectedBin(info.binaries[0] ?? "");
     setPtyNonce((n) => n + 1);
+    startLspForWorkspace(root);
+  };
+
+  const refreshManifestAndTree = async () => {
+    const root = workspaceRoot();
+    if (!root) return;
+    const [nodes, info] = await Promise.all([
+      invoke<WorkspaceNode[]>("open_workspace_tree", { root }),
+      invoke<CargoWorkspaceInfo>("inspect_workspace", { root }),
+    ]);
+    setTree(nodes);
+    setCargoInfo(info);
+    // Reload Cargo.toml tab if open
+    const cargoTab = tabs().find((t) => t.name === "Cargo.toml");
+    if (cargoTab) {
+      const fresh = await invoke<string>("read_file", { path: cargoTab.path });
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.path === cargoTab.path
+            ? { ...t, content: fresh, savedContent: fresh }
+            : t
+        )
+      );
+    }
   };
 
   const handleOpenFolder = async () => {
@@ -146,7 +291,11 @@ export function App() {
     }
   };
 
-  const openFileInTab = async (path: string, name: string, jump?: { line: number; column?: number }) => {
+  const openFileInTab = async (
+    path: string,
+    name: string,
+    jump?: { line: number; column?: number }
+  ) => {
     const existing = tabs().find((t) => t.path === path);
     if (existing) {
       setActiveTabPath(path);
@@ -157,8 +306,14 @@ export function App() {
     }
 
     const content = await invoke<string>("read_file", { path });
-    setTabs((prev) => [...prev, { path, name, content, savedContent: content }]);
+    setTabs((prev) => [
+      ...prev,
+      { path, name, content, savedContent: content, version: 1 },
+    ]);
     setActiveTabPath(path);
+    if (lspStatus().running && path.endsWith(".rs")) {
+      invoke("lsp_did_open", { path, text: content, version: 1 }).catch(() => {});
+    }
     if (jump) {
       setJumpTarget({ line: jump.line, column: jump.column, nonce: Date.now() });
     }
@@ -167,7 +322,10 @@ export function App() {
   const handleSelectNode = (node: WorkspaceNode) => {
     if (!node.is_dir) {
       openFileInTab(node.path, node.name).catch((err) => {
-        setLogs((prev) => [...prev, { text: `Failed to open ${node.name}: ${err}`, kind: "err" }]);
+        setLogs((prev) => [
+          ...prev,
+          { text: `Failed to open ${node.name}: ${err}`, kind: "err" },
+        ]);
       });
     }
   };
@@ -175,9 +333,50 @@ export function App() {
   const updateActiveContent = (next: string) => {
     const current = activeTabPath();
     if (!current) return;
+    let nextVer = 1;
     setTabs((prev) =>
-      prev.map((t) => (t.path === current ? { ...t, content: next } : t))
+      prev.map((t) => {
+        if (t.path !== current) return t;
+        nextVer = t.version + 1;
+        return { ...t, content: next, version: nextVer };
+      })
     );
+    if (lspStatus().running && current.endsWith(".rs")) {
+      invoke("lsp_did_change", { path: current, text: next, version: nextVer }).catch(
+        () => {}
+      );
+    }
+  };
+
+  const runOracleSnippet = async (snippet: OracleSnippet) => {
+    const tab = activeTab();
+    if (!tab) return;
+    setOracleRunningId(snippet.id);
+    setRightPillar("oracle");
+    try {
+      const res = await invoke<OracleRunResult>("oracle_run_snippet", {
+        source: tab.content,
+        snippetId: snippet.id,
+        workspaceRoot: workspaceRoot() || null,
+      });
+      setOracleResults((prev) => ({ ...prev, [snippet.id]: res }));
+    } catch (err) {
+      setOracleResults((prev) => ({
+        ...prev,
+        [snippet.id]: {
+          snippet_id: snippet.id,
+          success: false,
+          timed_out: false,
+          stdout: "",
+          stderr: String(err),
+          diagnostics: [],
+          duration_ms: 0,
+        },
+      }));
+    } finally {
+      setOracleRunningId(null);
+      refreshSanctumLogs();
+    }
   };
 
   const saveActiveTab = async () => {
@@ -189,6 +388,16 @@ export function App() {
         t.path === tab.path ? { ...t, savedContent: tab.content } : t
       )
     );
+    if (lspStatus().running && tab.path.endsWith(".rs")) {
+      invoke("lsp_did_save", { path: tab.path, text: tab.content }).catch(() => {});
+    }
+    if (oracleAutoRun() && tab.path.endsWith(".rs")) {
+      const first =
+        oracleSnippets().find((s) => s.kind === "main") ?? oracleSnippets()[0];
+      if (first) {
+        runOracleSnippet(first);
+      }
+    }
   };
 
   const closeTab = (path: string, e: MouseEvent) => {
@@ -200,11 +409,12 @@ export function App() {
     }
   };
 
-  const triggerForge = async (action: "check" | "build" | "run" | "test" | "clippy") => {
+  const triggerForge = async (
+    action: "check" | "build" | "run" | "test" | "clippy"
+  ) => {
     const root = workspaceRoot();
     if (!root || forgeRunning()) return;
 
-    // Auto-save dirty tabs before invoking Cargo
     for (const tab of tabs()) {
       if (tab.content !== tab.savedContent) {
         await invoke("save_file", { path: tab.path, content: tab.content });
@@ -217,7 +427,7 @@ export function App() {
     }
 
     setForgeRunning(true);
-    setDiagnostics([]);
+    setCargoDiagnostics([]);
     setLogs([]);
     setForgeTab(action === "run" || action === "test" ? "output" : "diagnostics");
 
@@ -226,7 +436,7 @@ export function App() {
       if (ev.kind === "started") {
         setLogs((prev) => [...prev, { text: `$ ${ev.command}`, kind: "cmd" }]);
       } else if (ev.kind === "diagnostic") {
-        setDiagnostics((prev) => [
+        setCargoDiagnostics((prev) => [
           ...prev,
           {
             level: ev.level,
@@ -235,6 +445,7 @@ export function App() {
             line: ev.line,
             column: ev.column,
             rendered: ev.rendered,
+            source: "cargo",
           },
         ]);
         if (ev.rendered) {
@@ -251,6 +462,7 @@ export function App() {
           ...prev,
           { text: summary, kind: ev.success ? "ok" : "err" },
         ]);
+        refreshSanctumLogs();
       }
     };
 
@@ -281,6 +493,10 @@ export function App() {
       line: diag.line ?? 1,
       column: diag.column,
     }).catch(() => {});
+  };
+
+  const jumpInActiveFile = (line: number, column?: number) => {
+    setJumpTarget({ line, column, nonce: Date.now() });
   };
 
   return (
@@ -404,27 +620,45 @@ export function App() {
         </div>
       </header>
 
-      {/* Main 3-Column Sanctum Body */}
+      {/* Main 4-Column Sanctum Body */}
       <main class="sanctum-body">
         {/* Left Pillar Rail */}
         <nav class="pillar-rail" aria-label="Sanctum Pillars">
           <button
-            class="pillar-tab active"
-            data-tip="Scriptorium — File Codex & CodeMirror 6 Rust Editor"
+            class={`pillar-tab ${rightPillar() === "oracle" ? "active" : ""}`}
+            onClick={() => setRightPillar("oracle")}
+            data-tip="The Oracle — Live Contained Snippet Preview (tree-sitter-rust + rustc)"
           >
-            <ScrollText size={20} />
+            <Sparkles size={20} />
+          </button>
+          <button
+            class={`pillar-tab ${rightPillar() === "forum" ? "active" : ""}`}
+            onClick={() => setRightPillar("forum")}
+            data-tip="The Forum — Graphical Cargo Crates Browser & Installer"
+          >
+            <Package size={20} />
+          </button>
+          <button
+            class={`pillar-tab ${rightPillar() === "logs" ? "active" : ""}`}
+            onClick={() => {
+              setRightPillar("logs");
+              refreshSanctumLogs();
+            }}
+            data-tip="Sanctum Logs — Bounded error & panic log viewer"
+          >
+            <ShieldAlert size={20} />
           </button>
           <button
             class={`pillar-tab ${forgeTab() === "diagnostics" ? "active" : ""}`}
             onClick={() => setForgeTab("diagnostics")}
-            data-tip="The Forge Diagnostics — Clickable compiler errors & warnings"
+            data-tip="The Forge Diagnostics — Clickable Cargo & rust-analyzer diagnostics"
           >
             <AlertTriangle size={20} />
           </button>
           <button
             class={`pillar-tab ${forgeTab() === "terminal" ? "active" : ""}`}
             onClick={() => setForgeTab("terminal")}
-            data-tip="The Forge PTY — Interactive PowerShell/Bash terminal"
+            data-tip="The Forge PTY — Interactive TUI-ready terminal"
           >
             <TerminalIcon size={20} />
           </button>
@@ -441,7 +675,8 @@ export function App() {
               when={tree().length > 0}
               fallback={
                 <div class="codex-empty">
-                  Open a Rust project folder using <strong>Open Sanctum</strong> to inspect files, edit code, and run Cargo.
+                  Open a Rust project folder using <strong>Open Sanctum</strong> to
+                  inspect files, edit code, and run Cargo.
                 </div>
               }
             >
@@ -493,8 +728,10 @@ export function App() {
                     <h2>🏛️ The Scriptorium Awaits</h2>
                     <p>
                       Open any Rust workspace on disk to browse its Codex, edit
-                      with CodeMirror 6, inspect Cargo diagnostics, and run an
-                      interactive Forge terminal.
+                      with CodeMirror 6 + <code>rust-analyzer</code>, preview
+                      contained snippets in <strong>The Oracle</strong>, install
+                      crates in <strong>The Forum</strong>, and run TUI tools in{" "}
+                      <strong>The Forge</strong>.
                     </p>
                     <button class="imperial-btn primary" onClick={handleOpenFolder}>
                       <FolderOpen size={15} />
@@ -508,9 +745,17 @@ export function App() {
                 <CodeEditor
                   filePath={tab().path}
                   value={tab().content}
+                  lspActive={lspStatus().running}
                   jumpTo={jumpTarget()}
                   onChange={updateActiveContent}
                   onSave={saveActiveTab}
+                  onGotoLocation={(path, line, column) => {
+                    const parts = path.split(/[/\\]/);
+                    openFileInTab(path, parts[parts.length - 1] || path, {
+                      line,
+                      column,
+                    });
+                  }}
                 />
               )}
             </Show>
@@ -523,10 +768,10 @@ export function App() {
                 <button
                   class={`forge-tab ${forgeTab() === "diagnostics" ? "active" : ""}`}
                   onClick={() => setForgeTab("diagnostics")}
-                  data-tip="Structured compiler diagnostics — click any item to jump to source"
+                  data-tip="Combined Cargo & rust-analyzer diagnostics — click any item to jump to source"
                 >
                   <AlertTriangle size={13} />
-                  Diagnostics ({diagnostics().length})
+                  Diagnostics ({combinedDiagnostics().length})
                 </button>
                 <button
                   class={`forge-tab ${forgeTab() === "output" ? "active" : ""}`}
@@ -539,7 +784,7 @@ export function App() {
                 <button
                   class={`forge-tab ${forgeTab() === "terminal" ? "active" : ""}`}
                   onClick={() => setForgeTab("terminal")}
-                  data-tip="Interactive shell bound to your workspace directory"
+                  data-tip="Interactive TUI-capable shell bound to your workspace"
                 >
                   <TerminalIcon size={13} />
                   Terminal
@@ -581,15 +826,16 @@ export function App() {
               <Show when={forgeTab() === "diagnostics"}>
                 <div class="diag-list">
                   <Show
-                    when={diagnostics().length > 0}
+                    when={combinedDiagnostics().length > 0}
                     fallback={
                       <div class="codex-empty">
-                        No compiler diagnostics yet. Run <strong>Check</strong>,{" "}
-                        <strong>Clippy</strong>, or <strong>Build</strong>.
+                        No diagnostics yet. Edit Rust files for live{" "}
+                        <code>rust-analyzer</code> checks or run{" "}
+                        <strong>Check / Clippy / Build</strong>.
                       </div>
                     }
                   >
-                    <For each={diagnostics()}>
+                    <For each={combinedDiagnostics()}>
                       {(diag) => (
                         <button
                           type="button"
@@ -602,7 +848,7 @@ export function App() {
                                 diag.level === "error" ? "error" : "warning"
                               }`}
                             >
-                              {diag.level}
+                              {diag.source === "lsp" ? `LSP ${diag.level}` : diag.level}
                             </span>{" "}
                             <span>{diag.message}</span>
                           </div>
@@ -672,6 +918,51 @@ export function App() {
             </div>
           </section>
         </div>
+
+        {/* Right Imperial Context Column: Oracle / Forum / Logs */}
+        <aside class="oracle-column">
+          <div class="panel-heading">
+            <span>
+              {rightPillar() === "oracle"
+                ? "🔮 The Oracle — Live Snippets"
+                : rightPillar() === "forum"
+                  ? "📦 The Forum — Crates"
+                  : "🛡️ Sanctum Logs"}
+            </span>
+          </div>
+
+          <div class="oracle-scroll">
+            <Show when={rightPillar() === "oracle"}>
+              <OraclePanel
+                snippets={oracleSnippets()}
+                results={oracleResults()}
+                runningId={oracleRunningId()}
+                autoRunOnSave={oracleAutoRun()}
+                onToggleAutoRun={() => setOracleAutoRun((v) => !v)}
+                onRunSnippet={runOracleSnippet}
+                onJumpToLine={jumpInActiveFile}
+              />
+            </Show>
+
+            <Show when={rightPillar() === "forum"}>
+              <ForumPanel
+                workspaceRoot={workspaceRoot()}
+                onManifestChanged={refreshManifestAndTree}
+              />
+            </Show>
+
+            <Show when={rightPillar() === "logs"}>
+              <LogsPanel
+                logs={sanctumLogs()}
+                onRefresh={refreshSanctumLogs}
+                onClear={async () => {
+                  await invoke("clear_sanctum_logs").catch(() => {});
+                  await refreshSanctumLogs();
+                }}
+              />
+            </Show>
+          </div>
+        </aside>
       </main>
 
       {/* Bottom Status Bar */}
@@ -682,8 +973,11 @@ export function App() {
             ? `Sanctum: ${workspaceRoot()}`
             : `Tauri v2 Monolith • Edition ${status().rust_edition}`}
         </span>
-        <span>
-          {forgeRunning() ? "⚒️ The Forge is burning..." : "SolidJS + CodeMirror 6 + xterm.js"}
+        <span class="lsp-status-pill" title={lspStatus().message}>
+          <Cpu size={12} />
+          {lspStatus().running
+            ? "rust-analyzer: Active"
+            : lspStatus().message}
         </span>
       </footer>
     </div>

@@ -1,0 +1,585 @@
+use crate::logging::{log_event, truncate_bounded};
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStdin, Command};
+use tokio::sync::{Mutex, oneshot};
+
+const LSP_TIMEOUT_SECS: u64 = 5;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LspStatus {
+    pub available: bool,
+    pub running: bool,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LspDiagnosticItem {
+    pub severity: String,
+    pub message: String,
+    pub line: u32,
+    pub column: u32,
+    pub end_line: u32,
+    pub end_column: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LspCompletionItem {
+    pub label: String,
+    pub detail: Option<String>,
+    pub kind: Option<u64>,
+    pub insert_text: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LspLocation {
+    pub path: String,
+    pub line: u32,
+    pub column: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LspEvent {
+    Status(LspStatus),
+    Diagnostics {
+        path: String,
+        diagnostics: Vec<LspDiagnosticItem>,
+    },
+}
+
+struct ActiveLsp {
+    child: Child,
+    stdin: Arc<Mutex<ChildStdin>>,
+    pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Value>>>>,
+    next_id: AtomicU64,
+}
+
+/// Manages a `rust-analyzer` child process over stdio JSON-RPC.
+pub struct LspManager {
+    inner: Arc<Mutex<Option<ActiveLsp>>>,
+}
+
+impl Default for LspManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LspManager {
+    pub fn new() -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    /// Checks whether `rust-analyzer` is installed on PATH.
+    pub async fn probe_availability() -> LspStatus {
+        match Command::new("rust-analyzer")
+            .arg("--version")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .await
+        {
+            Ok(out) if out.status.success() => {
+                let ver = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                LspStatus {
+                    available: true,
+                    running: false,
+                    message: format!("Found {ver}"),
+                }
+            }
+            _ => LspStatus {
+                available: false,
+                running: false,
+                message: "rust-analyzer not found on PATH. Run `rustup component add rust-analyzer` or visit https://rust-analyzer.github.io/".to_string(),
+            },
+        }
+    }
+
+    /// Starts `rust-analyzer` for `root` and streams diagnostics via `on_event`.
+    pub async fn start<F>(&self, root: &Path, on_event: F) -> Result<LspStatus, String>
+    where
+        F: Fn(LspEvent) + Send + Sync + 'static,
+    {
+        self.stop().await;
+
+        let probe = Self::probe_availability().await;
+        if !probe.available {
+            on_event(LspEvent::Status(probe.clone()));
+            return Ok(probe);
+        }
+
+        let mut child = Command::new("rust-analyzer")
+            .current_dir(root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("Failed to spawn rust-analyzer: {e}"))?;
+
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| "Failed to acquire rust-analyzer stdin".to_string())?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| "Failed to acquire rust-analyzer stdout".to_string())?;
+        let stderr = child.stderr.take();
+
+        let stdin = Arc::new(Mutex::new(stdin));
+        let pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Value>>>> =
+            Arc::new(Mutex::new(HashMap::new()));
+        let on_event = Arc::new(on_event);
+
+        // Stdout JSON-RPC frame reader
+        let pending_reader = Arc::clone(&pending);
+        let event_cb = Arc::clone(&on_event);
+        tokio::spawn(async move {
+            let mut reader = BufReader::new(stdout);
+            while let Some(msg) = read_lsp_message(&mut reader).await {
+                if let Some(id) = msg.get("id").and_then(|v| v.as_u64()) {
+                    let tx = {
+                        let mut guard = pending_reader.lock().await;
+                        guard.remove(&id)
+                    };
+                    if let Some(tx) = tx {
+                        let _ = tx.send(msg);
+                    }
+                    continue;
+                }
+
+                if msg.get("method").and_then(|m| m.as_str())
+                    == Some("textDocument/publishDiagnostics")
+                    && let Some(params) = msg.get("params")
+                    && let Some(uri) = params.get("uri").and_then(|u| u.as_str())
+                {
+                    let path = uri_to_path(uri);
+                    let diagnostics = parse_diagnostics(params);
+                    event_cb(LspEvent::Diagnostics { path, diagnostics });
+                }
+            }
+        });
+
+        // Bounded stderr logger
+        if let Some(err) = stderr {
+            tokio::spawn(async move {
+                let mut lines = BufReader::new(err).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    if !line.trim().is_empty() {
+                        log_event("WARN", "lsp", &truncate_bounded(&line, 512));
+                    }
+                }
+            });
+        }
+
+        let active = ActiveLsp {
+            child,
+            stdin,
+            pending,
+            next_id: AtomicU64::new(1),
+        };
+
+        {
+            let mut guard = self.inner.lock().await;
+            *guard = Some(active);
+        }
+
+        let root_uri = path_to_uri(root);
+        let init_params = json!({
+            "processId": std::process::id(),
+            "rootUri": root_uri,
+            "capabilities": {
+                "textDocument": {
+                    "synchronization": {
+                        "didSave": true,
+                        "willSave": false,
+                        "dynamicRegistration": false
+                    },
+                    "hover": {
+                        "contentFormat": ["markdown", "plaintext"]
+                    },
+                    "completion": {
+                        "completionItem": {
+                            "snippetSupport": false
+                        }
+                    },
+                    "publishDiagnostics": {
+                        "relatedInformation": false
+                    }
+                }
+            }
+        });
+
+        let _ = self.send_request("initialize", init_params).await?;
+        self.send_notification("initialized", json!({})).await?;
+
+        let ready = LspStatus {
+            available: true,
+            running: true,
+            message: "rust-analyzer active".to_string(),
+        };
+        on_event(LspEvent::Status(ready.clone()));
+        Ok(ready)
+    }
+
+    pub async fn did_open(&self, path: &Path, text: &str, version: i32) -> Result<(), String> {
+        self.send_notification(
+            "textDocument/didOpen",
+            json!({
+                "textDocument": {
+                    "uri": path_to_uri(path),
+                    "languageId": "rust",
+                    "version": version,
+                    "text": text
+                }
+            }),
+        )
+        .await
+    }
+
+    pub async fn did_change(&self, path: &Path, text: &str, version: i32) -> Result<(), String> {
+        self.send_notification(
+            "textDocument/didChange",
+            json!({
+                "textDocument": {
+                    "uri": path_to_uri(path),
+                    "version": version
+                },
+                "contentChanges": [{ "text": text }]
+            }),
+        )
+        .await
+    }
+
+    pub async fn did_save(&self, path: &Path, text: &str) -> Result<(), String> {
+        self.send_notification(
+            "textDocument/didSave",
+            json!({
+                "textDocument": { "uri": path_to_uri(path) },
+                "text": text
+            }),
+        )
+        .await
+    }
+
+    pub async fn hover(
+        &self,
+        path: &Path,
+        line: u32,
+        character: u32,
+    ) -> Result<Option<String>, String> {
+        let res = self
+            .send_request(
+                "textDocument/hover",
+                json!({
+                    "textDocument": { "uri": path_to_uri(path) },
+                    "position": { "line": line, "character": character }
+                }),
+            )
+            .await?;
+
+        let Some(contents) = res.get("result").and_then(|r| r.get("contents")) else {
+            return Ok(None);
+        };
+
+        let text = if let Some(s) = contents.as_str() {
+            s.to_string()
+        } else if let Some(v) = contents.get("value").and_then(|v| v.as_str()) {
+            v.to_string()
+        } else if let Some(arr) = contents.as_array() {
+            arr.iter()
+                .filter_map(|item| {
+                    item.as_str()
+                        .or_else(|| item.get("value").and_then(|v| v.as_str()))
+                })
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        } else {
+            String::new()
+        };
+
+        if text.trim().is_empty() {
+            Ok(None)
+        } else {
+            Ok(Some(truncate_bounded(&text, 2048)))
+        }
+    }
+
+    pub async fn completion(
+        &self,
+        path: &Path,
+        line: u32,
+        character: u32,
+    ) -> Result<Vec<LspCompletionItem>, String> {
+        let res = self
+            .send_request(
+                "textDocument/completion",
+                json!({
+                    "textDocument": { "uri": path_to_uri(path) },
+                    "position": { "line": line, "character": character }
+                }),
+            )
+            .await?;
+
+        let result = match res.get("result") {
+            Some(r) if !r.is_null() => r,
+            _ => return Ok(Vec::new()),
+        };
+
+        let items = result
+            .get("items")
+            .and_then(|i| i.as_array())
+            .or_else(|| result.as_array())
+            .cloned()
+            .unwrap_or_default();
+
+        Ok(items
+            .into_iter()
+            .take(40)
+            .filter_map(|item| {
+                let label = item.get("label")?.as_str()?.to_string();
+                let detail = item
+                    .get("detail")
+                    .and_then(|d| d.as_str())
+                    .map(|s| s.to_string());
+                let kind = item.get("kind").and_then(|k| k.as_u64());
+                let insert_text = item
+                    .get("insertText")
+                    .and_then(|t| t.as_str())
+                    .map(|s| s.to_string());
+                Some(LspCompletionItem {
+                    label,
+                    detail,
+                    kind,
+                    insert_text,
+                })
+            })
+            .collect())
+    }
+
+    pub async fn goto_definition(
+        &self,
+        path: &Path,
+        line: u32,
+        character: u32,
+    ) -> Result<Option<LspLocation>, String> {
+        let res = self
+            .send_request(
+                "textDocument/definition",
+                json!({
+                    "textDocument": { "uri": path_to_uri(path) },
+                    "position": { "line": line, "character": character }
+                }),
+            )
+            .await?;
+
+        let result = match res.get("result") {
+            Some(r) if !r.is_null() => r,
+            _ => return Ok(None),
+        };
+
+        let first = if let Some(arr) = result.as_array() {
+            arr.first()
+        } else {
+            Some(result)
+        };
+
+        let Some(loc) = first else {
+            return Ok(None);
+        };
+
+        let uri = loc
+            .get("uri")
+            .or_else(|| loc.get("targetUri"))
+            .and_then(|u| u.as_str());
+        let range = loc
+            .get("range")
+            .or_else(|| loc.get("targetSelectionRange"))
+            .or_else(|| loc.get("targetRange"));
+
+        if let (Some(uri), Some(range)) = (uri, range) {
+            let line = range
+                .get("start")
+                .and_then(|s| s.get("line"))
+                .and_then(|l| l.as_u64())
+                .unwrap_or(0) as u32
+                + 1;
+            let column = range
+                .get("start")
+                .and_then(|s| s.get("character"))
+                .and_then(|c| c.as_u64())
+                .unwrap_or(0) as u32
+                + 1;
+            return Ok(Some(LspLocation {
+                path: uri_to_path(uri),
+                line,
+                column,
+            }));
+        }
+
+        Ok(None)
+    }
+
+    pub async fn stop(&self) {
+        let mut guard = self.inner.lock().await;
+        if let Some(mut active) = guard.take() {
+            let _ = active.child.kill().await;
+        }
+    }
+
+    async fn send_request(&self, method: &str, params: Value) -> Result<Value, String> {
+        let (id, stdin, rx) = {
+            let guard = self.inner.lock().await;
+            let active = guard
+                .as_ref()
+                .ok_or_else(|| "rust-analyzer is not running".to_string())?;
+            let id = active.next_id.fetch_add(1, Ordering::SeqCst);
+            let (tx, rx) = oneshot::channel();
+            {
+                let mut pending = active.pending.lock().await;
+                pending.insert(id, tx);
+            }
+            (id, Arc::clone(&active.stdin), rx)
+        };
+
+        let payload = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": params
+        });
+        write_lsp_message(&stdin, &payload).await?;
+
+        match tokio::time::timeout(Duration::from_secs(LSP_TIMEOUT_SECS), rx).await {
+            Ok(Ok(val)) => Ok(val),
+            Ok(Err(_)) => Err("LSP response channel closed".to_string()),
+            Err(_) => Err(format!("LSP request '{method}' timed out")),
+        }
+    }
+
+    async fn send_notification(&self, method: &str, params: Value) -> Result<(), String> {
+        let stdin = {
+            let guard = self.inner.lock().await;
+            let active = guard
+                .as_ref()
+                .ok_or_else(|| "rust-analyzer is not running".to_string())?;
+            Arc::clone(&active.stdin)
+        };
+
+        let payload = json!({
+            "jsonrpc": "2.0",
+            "method": method,
+            "params": params
+        });
+        write_lsp_message(&stdin, &payload).await
+    }
+}
+
+async fn write_lsp_message(stdin: &Arc<Mutex<ChildStdin>>, payload: &Value) -> Result<(), String> {
+    let body = serde_json::to_string(payload).map_err(|e| format!("JSON encode error: {e}"))?;
+    let frame = format!("Content-Length: {}\r\n\r\n{}", body.len(), body);
+    let mut guard = stdin.lock().await;
+    guard
+        .write_all(frame.as_bytes())
+        .await
+        .map_err(|e| format!("Failed writing to rust-analyzer: {e}"))?;
+    guard
+        .flush()
+        .await
+        .map_err(|e| format!("Failed flushing rust-analyzer stdin: {e}"))
+}
+
+async fn read_lsp_message<R: tokio::io::AsyncRead + Unpin>(
+    reader: &mut BufReader<R>,
+) -> Option<Value> {
+    let mut content_length: usize = 0;
+    loop {
+        let mut header_line = String::new();
+        let bytes = reader.read_line(&mut header_line).await.ok()?;
+        if bytes == 0 {
+            return None;
+        }
+        let trimmed = header_line.trim();
+        if trimmed.is_empty() {
+            break;
+        }
+        if let Some(len_str) = trimmed.strip_prefix("Content-Length:") {
+            content_length = len_str.trim().parse().unwrap_or(0);
+        }
+    }
+
+    if content_length == 0 || content_length > 16 * 1024 * 1024 {
+        return None;
+    }
+
+    let mut buf = vec![0u8; content_length];
+    reader.read_exact(&mut buf).await.ok()?;
+    serde_json::from_slice(&buf).ok()
+}
+
+fn parse_diagnostics(params: &Value) -> Vec<LspDiagnosticItem> {
+    let Some(arr) = params.get("diagnostics").and_then(|d| d.as_array()) else {
+        return Vec::new();
+    };
+
+    arr.iter()
+        .take(100)
+        .filter_map(|d| {
+            let message = d.get("message")?.as_str()?.to_string();
+            let sev_num = d.get("severity").and_then(|s| s.as_u64()).unwrap_or(1);
+            let severity = match sev_num {
+                1 => "error",
+                2 => "warning",
+                3 => "info",
+                _ => "hint",
+            }
+            .to_string();
+            let range = d.get("range")?;
+            let start = range.get("start")?;
+            let end = range.get("end")?;
+            Some(LspDiagnosticItem {
+                severity,
+                message,
+                line: start.get("line").and_then(|v| v.as_u64()).unwrap_or(0) as u32 + 1,
+                column: start.get("character").and_then(|v| v.as_u64()).unwrap_or(0) as u32 + 1,
+                end_line: end.get("line").and_then(|v| v.as_u64()).unwrap_or(0) as u32 + 1,
+                end_column: end.get("character").and_then(|v| v.as_u64()).unwrap_or(0) as u32 + 1,
+            })
+        })
+        .collect()
+}
+
+fn path_to_uri(path: &Path) -> String {
+    let norm = path.to_string_lossy().replace('\\', "/");
+    if norm.starts_with('/') {
+        format!("file://{norm}")
+    } else {
+        format!("file:///{norm}")
+    }
+}
+
+fn uri_to_path(uri: &str) -> String {
+    let stripped = uri.strip_prefix("file:///").or_else(|| uri.strip_prefix("file://")).unwrap_or(uri);
+    #[cfg(windows)]
+    {
+        PathBuf::from(stripped.replace('/', "\\"))
+            .to_string_lossy()
+            .to_string()
+    }
+    #[cfg(not(windows))]
+    {
+        PathBuf::from(format!("/{stripped}"))
+            .to_string_lossy()
+            .to_string()
+    }
+}

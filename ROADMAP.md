@@ -53,3 +53,31 @@
 - [x] **DAP Debugging (`lldb-dap` / `CodeLLDB`)** — breakpoints, call stacks, and variable inspection
 - [x] **Release Packaging Scripts** — automated MSI/NSIS, DMG, AppImage/DEB installers via `scripts/package.ps1` and `scripts/package.sh`, using the custom Angeronia Imperial crest icon (`src-tauri/icons/`) for installer branding, shortcuts, and file associations
 - [x] **Versioned Releases** — tracked in [CHANGELOG.md](./CHANGELOG.md) following Keep a Changelog
+
+---
+
+## ⌨️ Phase 7 — Core IDE Ergonomics
+- [x] **Command Palette (`Ctrl+Shift+P`) & Quick Open (`Ctrl+P`)** — fuzzy-find files, Forge actions, and Sanctum pillars
+- [x] **Global Search & Replace** — `.gitignore`-aware project-wide literal/regex search (`ignore` + `regex`) with clickable jumps and safe batch replace
+- [x] **Codex File Operations & Live Watcher (`notify`)** — create, rename, and delete files/folders with automatic file-tree refresh on disk changes
+- [x] **Workspace Persistence** — remember last opened workspace, open tabs, and UI preferences across restarts
+
+---
+
+## 🌿 Phase 8 — Visual Git Studio (*The Annals*) & GitHub Actions Control
+- [x] **Interactive Git Graph** — SVG/Canvas commit graph with branches, tags, and commit metadata
+- [x] **Visual Staging, Diff & Commit/Push** — view diffs, stage/unstage/discard files, commit, pull, push, and switch/create branches
+- [x] **GitHub Actions Workflow Control** — inspect workflow runs, view logs, and trigger/re-run workflows via `gh` CLI
+
+---
+
+## 🧩 Phase 9 — Active Pantheon Extensions & Gutter Debug Studio
+- [x] **Active Framework Extensions** — real snippet generators, macro/route/ECS analyzers, and framework actions for Axum/Tokio, Leptos/Dioxus, Bevy, SQLx, and Ratatui
+- [x] **Gutter Breakpoints & Variable Watch Studio** — clickable CodeMirror 6 gutter breakpoints, conditional expressions, and live watch expressions in The Tribunal
+
+---
+
+## 🔬 Phase 10 — Deep Rust Tooling
+- [x] **Macro Expansion (`cargo expand`)** — inspect expanded macros and `#[derive(...)]` output
+- [x] **Trait, Impl & `unsafe` Explorer** — AST-extracted trait implementations and `unsafe` block audit list
+- [x] **Security Audit (`cargo audit` / RustSec) & Benchmark Runner (`cargo bench`)** — vulnerability scanning and benchmark output comparison

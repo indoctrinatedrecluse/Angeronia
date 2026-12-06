@@ -62,8 +62,26 @@ export interface PantheonStateReport {
   conflicts: ExtensionConflict[];
 }
 
+export interface FrameworkSnippet {
+  extension_id: string;
+  title: string;
+  description: string;
+  code: string;
+}
+
+export interface FrameworkInsight {
+  framework: string;
+  kind: string;
+  label: string;
+  line: number;
+}
+
 interface PantheonPanelProps {
   workspaceRoot: string;
+  activeCode?: string;
+  isRustFile?: boolean;
+  onInsertSnippet?: (code: string) => void;
+  onJumpToLine?: (line: number) => void;
   onReportUpdated?: (report: PantheonStateReport) => void;
 }
 
@@ -71,6 +89,8 @@ export function PantheonPanel(props: PantheonPanelProps) {
   const [overrides, setOverrides] = createSignal<Record<string, boolean>>({});
   const [resolutions, setResolutions] = createSignal<ConflictResolution[]>([]);
   const [report, setReport] = createSignal<PantheonStateReport | null>(null);
+  const [snippets, setSnippets] = createSignal<FrameworkSnippet[]>([]);
+  const [insights, setInsights] = createSignal<FrameworkInsight[]>([]);
   const [scanning, setScanning] = createSignal(false);
   const [errorMsg, setErrorMsg] = createSignal<string | null>(null);
 
@@ -94,6 +114,21 @@ export function PantheonPanel(props: PantheonPanelProps) {
 
   onMount(() => {
     evaluate();
+    invoke<FrameworkSnippet[]>("pantheon_snippets")
+      .then(setSnippets)
+      .catch(() => {});
+  });
+
+  createEffect(() => {
+    if (!props.isRustFile || !props.activeCode) {
+      setInsights([]);
+      return;
+    }
+    invoke<FrameworkInsight[]>("pantheon_analyze_source", {
+      source: props.activeCode,
+    })
+      .then(setInsights)
+      .catch(() => setInsights([]));
   });
 
   createEffect(() => {
@@ -232,6 +267,65 @@ export function PantheonPanel(props: PantheonPanelProps) {
           </For>
         </div>
       </div>
+
+      {/* Active Framework Snippets & Insights */}
+      <Show when={insights().length > 0}>
+        <div class="ornate-card">
+          <h3>✨ Framework Patterns Detected ({insights().length})</h3>
+          <div class="installed-list">
+            <For each={insights()}>
+              {(ins) => (
+                <button
+                  type="button"
+                  class="diag-item"
+                  onClick={() => props.onJumpToLine?.(ins.line)}
+                >
+                  <span>
+                    <span class="gold-badge">{ins.framework}</span> {ins.kind}:{" "}
+                    <code>{ins.label}</code>
+                  </span>
+                  <span class="crest-subtitle">L{ins.line}</span>
+                </button>
+              )}
+            </For>
+          </div>
+        </div>
+      </Show>
+
+      <Show when={snippets().length > 0}>
+        <div class="ornate-card">
+          <h3>📜 Framework Snippet Generators</h3>
+          <div class="installed-list">
+            <For each={snippets()}>
+              {(snip) => {
+                const enabledIds = () =>
+                  new Set(
+                    (report()?.extensions ?? [])
+                      .filter((e) => e.enabled)
+                      .map((e) => e.id)
+                  );
+                return (
+                  <Show when={enabledIds().has(snip.extension_id)}>
+                    <div class="ext-row">
+                      <div class="oracle-card-head">
+                        <strong>{snip.title}</strong>
+                        <button
+                          type="button"
+                          class="imperial-btn"
+                          onClick={() => props.onInsertSnippet?.(snip.code)}
+                        >
+                          Insert
+                        </button>
+                      </div>
+                      <p>{snip.description}</p>
+                    </div>
+                  </Show>
+                );
+              }}
+            </For>
+          </div>
+        </div>
+      </Show>
 
       {/* Loaded Extensions */}
       <div class="ornate-card">

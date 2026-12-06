@@ -1,5 +1,13 @@
-import { createEffect, createSignal, For, onMount, Show } from "solid-js";
+import {
+  createEffect,
+  createSignal,
+  For,
+  onCleanup,
+  onMount,
+  Show,
+} from "solid-js";
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   FolderOpen,
@@ -22,9 +30,19 @@ import {
   Puzzle,
   Bug,
   Film,
+  Search,
+  GitBranch,
+  Microscope,
+  FilePlus2,
+  FolderPlus,
+  Command as CommandIcon,
 } from "lucide-solid";
 import angeroniaIcon from "./assets/angeronia-icon.png";
-import { CodeEditor, JumpTarget, OracleInlinePreview } from "./components/CodeEditor";
+import {
+  CodeEditor,
+  JumpTarget,
+  OracleInlinePreview,
+} from "./components/CodeEditor";
 import { FileTree, WorkspaceNode } from "./components/FileTree";
 import { TerminalPanel } from "./components/TerminalPanel";
 import {
@@ -35,7 +53,15 @@ import {
 import { ForumPanel } from "./components/ForumPanel";
 import { BoundedLogEntry, LogsPanel } from "./components/LogsPanel";
 import { PantheonPanel, PantheonStateReport } from "./components/PantheonPanel";
-import { DebugPanel } from "./components/DebugPanel";
+import { BreakpointSpec, DebugPanel } from "./components/DebugPanel";
+import {
+  CommandPalette,
+  PaletteCommand,
+  QuickFileItem,
+} from "./components/CommandPalette";
+import { SearchPanel } from "./components/SearchPanel";
+import { GitStudioPanel } from "./components/GitStudioPanel";
+import { RustToolsPanel } from "./components/RustToolsPanel";
 import "./App.css";
 
 interface SanctumStatus {
@@ -50,6 +76,13 @@ interface CargoWorkspaceInfo {
   packages: string[];
   binaries: string[];
   has_cargo_toml: boolean;
+}
+
+interface PersistedSession {
+  last_workspace?: string | null;
+  open_tabs: string[];
+  active_tab?: string | null;
+  cinematic_bg: boolean;
 }
 
 interface OpenTab {
@@ -108,7 +141,15 @@ type ForgeEvent =
   | { kind: "finished"; success: boolean; code: number; duration_ms: number };
 
 type ForgeTab = "terminal" | "diagnostics" | "output";
-type RightPillar = "oracle" | "forum" | "pantheon" | "tribunal" | "logs";
+type RightPillar =
+  | "oracle"
+  | "forum"
+  | "pantheon"
+  | "annals"
+  | "search"
+  | "tribunal"
+  | "rusttools"
+  | "logs";
 
 export function App() {
   const [status, setStatus] = createSignal<SanctumStatus>({
@@ -158,9 +199,21 @@ export function App() {
     message: "LSP idle — open a Rust workspace",
   });
 
-  // Bounded Sanctum logs
+  // Bounded Sanctum logs & Pantheon
   const [sanctumLogs, setSanctumLogs] = createSignal<BoundedLogEntry[]>([]);
   const [pantheonMissing, setPantheonMissing] = createSignal(0);
+
+  // Breakpoints shared between CodeEditor & DebugPanel
+  const [breakpoints, setBreakpoints] = createSignal<BreakpointSpec[]>([]);
+
+  // Command Palette / Quick Open
+  const [paletteOpen, setPaletteOpen] = createSignal(false);
+  const [paletteMode, setPaletteMode] = createSignal<"commands" | "files">("commands");
+  const [quickFiles, setQuickFiles] = createSignal<QuickFileItem[]>([]);
+
+  // Codex create modal/bar
+  const [newEntryMode, setNewEntryMode] = createSignal<"file" | "dir" | null>(null);
+  const [newEntryName, setNewEntryName] = createSignal("");
 
   const refreshSanctumLogs = async () => {
     try {
@@ -171,17 +224,78 @@ export function App() {
     }
   };
 
+  const activeTab = () => tabs().find((t) => t.path === activeTabPath()) ?? null;
+
+  const persistSession = () => {
+    const root = workspaceRoot();
+    if (!root) return;
+    invoke("session_save", {
+      session: {
+        last_workspace: root,
+        open_tabs: tabs().map((t) => t.path),
+        active_tab: activeTabPath(),
+        cinematic_bg: cinematicBg(),
+      } satisfies PersistedSession,
+    }).catch(() => {});
+  };
+
   onMount(async () => {
+    let unlistenFs: UnlistenFn | undefined;
     try {
       const res = await invoke<SanctumStatus>("sanctum_status");
       setStatus(res);
       await refreshSanctumLogs();
+
+      unlistenFs = await listen("codex:fs-changed", () => {
+        refreshManifestAndTree();
+      });
+
+      const saved = await invoke<PersistedSession>("session_load");
+      setCinematicBg(saved.cinematic_bg ?? true);
+      if (saved.last_workspace) {
+        await loadWorkspace(saved.last_workspace);
+        for (const p of saved.open_tabs ?? []) {
+          const name = p.split(/[/\\]/).pop() || p;
+          await openFileInTab(p, name).catch(() => {});
+        }
+        if (saved.active_tab) {
+          setActiveTabPath(saved.active_tab);
+        }
+      }
     } catch {
       // Standalone browser preview fallback
     }
+
+    const onGlobalKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "p") {
+        e.preventDefault();
+        setPaletteMode("commands");
+        setPaletteOpen(true);
+      } else if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === "p") {
+        e.preventDefault();
+        openQuickFiles();
+      } else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setRightPillar("search");
+      }
+    };
+    window.addEventListener("keydown", onGlobalKey);
+    onCleanup(() => {
+      window.removeEventListener("keydown", onGlobalKey);
+      unlistenFs?.();
+    });
   });
 
-  const activeTab = () => tabs().find((t) => t.path === activeTabPath()) ?? null;
+  const openQuickFiles = async () => {
+    const root = workspaceRoot();
+    if (root) {
+      invoke<QuickFileItem[]>("fs_list_quick_files", { root })
+        .then(setQuickFiles)
+        .catch(() => {});
+    }
+    setPaletteMode("files");
+    setPaletteOpen(true);
+  };
 
   // Dynamically extract Oracle snippets when active Rust buffer changes
   let extractTimer: number | undefined;
@@ -238,6 +352,23 @@ export function App() {
       });
   };
 
+  const activeBreakpointLines = () => {
+    const current = activeTabPath();
+    if (!current) return [];
+    return breakpoints()
+      .filter((b) => b.file === current)
+      .map((b) => b.line);
+  };
+
+  const toggleBreakpoint = (file: string, line: number) => {
+    setBreakpoints((prev) => {
+      const exists = prev.some((b) => b.file === file && b.line === line);
+      return exists
+        ? prev.filter((b) => !(b.file === file && b.line === line))
+        : [...prev, { file, line }];
+    });
+  };
+
   const startLspForWorkspace = async (root: string) => {
     const channel = new Channel<LspEvent>();
     channel.onmessage = (ev) => {
@@ -290,7 +421,9 @@ export function App() {
     setCargoInfo(info);
     setSelectedBin(info.binaries[0] ?? "");
     setPtyNonce((n) => n + 1);
+    invoke("fs_watch_workspace", { root }).catch(() => {});
     startLspForWorkspace(root);
+    persistSession();
   };
 
   const refreshManifestAndTree = async () => {
@@ -302,7 +435,6 @@ export function App() {
     ]);
     setTree(nodes);
     setCargoInfo(info);
-    // Reload Cargo.toml tab if open
     const cargoTab = tabs().find((t) => t.name === "Cargo.toml");
     if (cargoTab) {
       const fresh = await invoke<string>("read_file", { path: cargoTab.path });
@@ -327,6 +459,31 @@ export function App() {
     }
   };
 
+  const createCodexEntry = async (e: Event) => {
+    e.preventDefault();
+    const root = workspaceRoot();
+    const name = newEntryName().trim();
+    const mode = newEntryMode();
+    if (!root || !name || !mode) return;
+    const sep = root.includes("\\") ? "\\" : "/";
+    const targetPath = `${root}${sep}${name.replace(/[/\\]+/g, sep)}`;
+    try {
+      if (mode === "file") {
+        await invoke("fs_create_file", { path: targetPath });
+        await refreshManifestAndTree();
+        await openFileInTab(targetPath, name.split(/[/\\]/).pop() || name);
+      } else {
+        await invoke("fs_create_dir", { path: targetPath });
+        await refreshManifestAndTree();
+      }
+      setNewEntryMode(null);
+      setNewEntryName("");
+    } catch (err) {
+      setLogs((prev) => [...prev, { text: String(err), kind: "err" }]);
+      setForgeTab("output");
+    }
+  };
+
   const openFileInTab = async (
     path: string,
     name: string,
@@ -335,6 +492,7 @@ export function App() {
     const existing = tabs().find((t) => t.path === path);
     if (existing) {
       setActiveTabPath(path);
+      persistSession();
       if (jump) {
         setJumpTarget({ line: jump.line, column: jump.column, nonce: Date.now() });
       }
@@ -347,6 +505,7 @@ export function App() {
       { path, name, content, savedContent: content, version: 1 },
     ]);
     setActiveTabPath(path);
+    persistSession();
     if (lspStatus().running && path.endsWith(".rs")) {
       invoke("lsp_did_open", { path, text: content, version: 1 }).catch(() => {});
     }
@@ -390,6 +549,13 @@ export function App() {
         }).catch(() => {});
       }, 140);
     }
+  };
+
+  const insertSnippetIntoActiveTab = (snippetCode: string) => {
+    const tab = activeTab();
+    if (!tab) return;
+    const next = `${tab.content}\n${snippetCode}`;
+    updateActiveContent(next);
   };
 
   const runOracleSnippet = async (snippet: OracleSnippet) => {
@@ -459,6 +625,7 @@ export function App() {
     if (activeTabPath() === path) {
       setActiveTabPath(nextTabs.length ? nextTabs[nextTabs.length - 1].path : null);
     }
+    persistSession();
   };
 
   const triggerForge = async (
@@ -552,11 +719,47 @@ export function App() {
     setJumpTarget({ line, column, nonce: Date.now() });
   };
 
+  const paletteCommands = (): PaletteCommand[] => [
+    { id: "open", label: "Open Sanctum (Workspace Folder)", run: handleOpenFolder },
+    { id: "quick", label: "Quick Open File", shortcut: "Ctrl+P", run: openQuickFiles },
+    { id: "save", label: "Save Active Scroll", shortcut: "Ctrl+S", run: saveActiveTab },
+    { id: "check", label: "Forge: cargo check", run: () => triggerForge("check") },
+    { id: "clippy", label: "Forge: cargo clippy", run: () => triggerForge("clippy") },
+    { id: "test", label: "Forge: cargo test", run: () => triggerForge("test") },
+    { id: "build", label: "Forge: cargo build", run: () => triggerForge("build") },
+    { id: "run", label: "Forge: cargo run", run: () => triggerForge("run") },
+    { id: "oracle", label: "Pillar: The Oracle (Live Snippets)", run: () => setRightPillar("oracle") },
+    { id: "forum", label: "Pillar: The Forum (Crates Browser)", run: () => setRightPillar("forum") },
+    { id: "pantheon", label: "Pillar: The Pantheon (Extensions)", run: () => setRightPillar("pantheon") },
+    { id: "annals", label: "Pillar: The Annals (Visual Git & Actions)", run: () => setRightPillar("annals") },
+    { id: "search", label: "Pillar: Global Search & Replace", shortcut: "Ctrl+Shift+F", run: () => setRightPillar("search") },
+    { id: "tribunal", label: "Pillar: The Tribunal (DAP Debugger)", run: () => setRightPillar("tribunal") },
+    { id: "rusttools", label: "Pillar: Deep Rust Tooling", run: () => setRightPillar("rusttools") },
+    {
+      id: "backdrop",
+      label: "Toggle Cinematic / Still Backdrop",
+      run: () => {
+        setCinematicBg((v) => !v);
+        persistSession();
+      },
+    },
+  ];
+
   return (
     <div class={`imperial-shell ${cinematicBg() ? "cinematic-bg" : "still-bg"}`}>
       <Show when={cinematicBg()}>
         <div class="imperial-aurora-layer" aria-hidden="true" />
       </Show>
+
+      <CommandPalette
+        open={paletteOpen()}
+        mode={paletteMode()}
+        commands={paletteCommands()}
+        files={quickFiles()}
+        onClose={() => setPaletteOpen(false)}
+        onSelectFile={(f) => openFileInTab(f.path, f.name)}
+      />
+
       {/* Top Imperial Header */}
       <header class="imperial-header">
         <div class="crest-group">
@@ -572,11 +775,22 @@ export function App() {
         <div class="header-actions">
           <button
             class="imperial-btn"
+            onClick={() => {
+              setPaletteMode("commands");
+              setPaletteOpen(true);
+            }}
+            data-tip="Command Palette (Ctrl+Shift+P) — Quick Open (Ctrl+P)"
+          >
+            <CommandIcon size={14} />
+          </button>
+
+          <button
+            class="imperial-btn"
             onClick={handleOpenFolder}
             data-tip="Open Sanctum — Select any local Rust/Cargo project folder"
           >
             <FolderOpen size={14} />
-            Open Sanctum
+            Open
           </button>
 
           <button
@@ -622,7 +836,10 @@ export function App() {
 
           <button
             class={`imperial-btn ${cinematicBg() ? "active-toggle" : ""}`}
-            onClick={() => setCinematicBg((v) => !v)}
+            onClick={() => {
+              setCinematicBg((v) => !v);
+              persistSession();
+            }}
             data-tip="Backdrop Mode — Switch between Cinematic Animated Aura and Still Focus Background"
           >
             <Film size={13} />
@@ -702,30 +919,51 @@ export function App() {
           <button
             class={`pillar-tab ${rightPillar() === "oracle" ? "active" : ""}`}
             onClick={() => setRightPillar("oracle")}
-            data-tip="The Oracle — Live Contained Snippet Preview (tree-sitter-rust + rustc)"
+            data-tip="The Oracle — Live Contained Snippet Preview"
           >
-            <Sparkles size={20} />
+            <Sparkles size={19} />
           </button>
           <button
             class={`pillar-tab ${rightPillar() === "forum" ? "active" : ""}`}
             onClick={() => setRightPillar("forum")}
-            data-tip="The Forum — Graphical Cargo Crates Browser & Installer"
+            data-tip="The Forum — Cargo Crates Browser & Installer"
           >
-            <Package size={20} />
+            <Package size={19} />
           </button>
           <button
             class={`pillar-tab ${rightPillar() === "pantheon" ? "active" : ""}`}
             onClick={() => setRightPillar("pantheon")}
-            data-tip="The Pantheon — Extension Manager, Conflict Resolver & Toolchain Scanner"
+            data-tip="The Pantheon — Extensions, Conflicts & Toolchains"
           >
-            <Puzzle size={20} />
+            <Puzzle size={19} />
+          </button>
+          <button
+            class={`pillar-tab ${rightPillar() === "annals" ? "active" : ""}`}
+            onClick={() => setRightPillar("annals")}
+            data-tip="The Annals — Visual Git Studio & GitHub Actions"
+          >
+            <GitBranch size={19} />
+          </button>
+          <button
+            class={`pillar-tab ${rightPillar() === "search" ? "active" : ""}`}
+            onClick={() => setRightPillar("search")}
+            data-tip="Global Search & Replace (Ctrl+Shift+F)"
+          >
+            <Search size={19} />
           </button>
           <button
             class={`pillar-tab ${rightPillar() === "tribunal" ? "active" : ""}`}
             onClick={() => setRightPillar("tribunal")}
-            data-tip="The Tribunal — DAP Debugger (lldb-dap / CodeLLDB)"
+            data-tip="The Tribunal — DAP Debugger, Breakpoints & Watch Studio"
           >
-            <Bug size={20} />
+            <Bug size={19} />
+          </button>
+          <button
+            class={`pillar-tab ${rightPillar() === "rusttools" ? "active" : ""}`}
+            onClick={() => setRightPillar("rusttools")}
+            data-tip="Deep Rust — Macro Expand, Trait/Unsafe Audit, Security & Bench"
+          >
+            <Microscope size={19} />
           </button>
           <button
             class={`pillar-tab ${rightPillar() === "logs" ? "active" : ""}`}
@@ -735,21 +973,7 @@ export function App() {
             }}
             data-tip="Sanctum Logs — Bounded error & panic log viewer"
           >
-            <ShieldAlert size={20} />
-          </button>
-          <button
-            class={`pillar-tab ${forgeTab() === "diagnostics" ? "active" : ""}`}
-            onClick={() => setForgeTab("diagnostics")}
-            data-tip="The Forge Diagnostics — Clickable Cargo & rust-analyzer diagnostics"
-          >
-            <AlertTriangle size={20} />
-          </button>
-          <button
-            class={`pillar-tab ${forgeTab() === "terminal" ? "active" : ""}`}
-            onClick={() => setForgeTab("terminal")}
-            data-tip="The Forge PTY — Interactive TUI-ready terminal"
-          >
-            <TerminalIcon size={20} />
+            <ShieldAlert size={19} />
           </button>
         </nav>
 
@@ -758,8 +982,23 @@ export function App() {
           <div class="panel-heading">
             <span>Codex</span>
             <div class="codex-head-actions">
-              <span>{cargoInfo()?.packages[0] ?? "No Project"}</span>
               <Show when={workspaceRoot()}>
+                <button
+                  type="button"
+                  class="tab-close"
+                  onClick={() => setNewEntryMode("file")}
+                  title="New File"
+                >
+                  <FilePlus2 size={13} />
+                </button>
+                <button
+                  type="button"
+                  class="tab-close"
+                  onClick={() => setNewEntryMode("dir")}
+                  title="New Folder"
+                >
+                  <FolderPlus size={13} />
+                </button>
                 <button
                   type="button"
                   class="tab-close"
@@ -771,12 +1010,38 @@ export function App() {
               </Show>
             </div>
           </div>
+
+          <Show when={newEntryMode()}>
+            <form class="codex-new-form" onSubmit={createCodexEntry}>
+              <input
+                class="imperial-input"
+                value={newEntryName()}
+                onInput={(e) => setNewEntryName(e.currentTarget.value)}
+                placeholder={
+                  newEntryMode() === "file"
+                    ? "e.g. src/helper.rs"
+                    : "e.g. src/utils"
+                }
+              />
+              <button type="submit" class="imperial-btn primary">
+                OK
+              </button>
+              <button
+                type="button"
+                class="tab-close"
+                onClick={() => setNewEntryMode(null)}
+              >
+                <X size={13} />
+              </button>
+            </form>
+          </Show>
+
           <div class="codex-scroll">
             <Show
               when={tree().length > 0}
               fallback={
                 <div class="codex-empty">
-                  Open a Rust project folder using <strong>Open Sanctum</strong> to
+                  Open a Rust project folder using <strong>Open</strong> to
                   inspect files, edit code, and run Cargo.
                 </div>
               }
@@ -800,7 +1065,10 @@ export function App() {
                   return (
                     <div
                       class={`editor-tab ${activeTabPath() === tab.path ? "active" : ""}`}
-                      onClick={() => setActiveTabPath(tab.path)}
+                      onClick={() => {
+                        setActiveTabPath(tab.path);
+                        persistSession();
+                      }}
                     >
                       <FileCode2 size={13} />
                       <span>{tab.name}</span>
@@ -828,11 +1096,9 @@ export function App() {
                   <div class="ornate-welcome">
                     <h2>🏛️ The Scriptorium Awaits</h2>
                     <p>
-                      Open any Rust workspace on disk to browse its Codex, edit
-                      with CodeMirror 6 + <code>rust-analyzer</code>, preview
-                      contained snippets in <strong>The Oracle</strong>, install
-                      crates in <strong>The Forum</strong>, and run TUI tools in{" "}
-                      <strong>The Forge</strong>.
+                      Open any Rust workspace on disk—or press{" "}
+                      <code>Ctrl+Shift+P</code> for the Command Palette and{" "}
+                      <code>Ctrl+P</code> for Quick Open.
                     </p>
                     <button class="imperial-btn primary" onClick={handleOpenFolder}>
                       <FolderOpen size={15} />
@@ -849,9 +1115,11 @@ export function App() {
                   lspActive={lspStatus().running}
                   diagnostics={activeFileDiagnostics()}
                   oraclePreviews={activeOraclePreviews()}
+                  breakpointLines={activeBreakpointLines()}
                   jumpTo={jumpTarget()}
                   onChange={updateActiveContent}
                   onSave={saveActiveTab}
+                  onToggleBreakpoint={(ln) => toggleBreakpoint(tab().path, ln)}
                   onGotoLocation={(path, line, column) => {
                     const parts = path.split(/[/\\]/);
                     openFileInTab(path, parts[parts.length - 1] || path, {
@@ -871,7 +1139,7 @@ export function App() {
                 <button
                   class={`forge-tab ${forgeTab() === "diagnostics" ? "active" : ""}`}
                   onClick={() => setForgeTab("diagnostics")}
-                  data-tip="Combined Cargo & rust-analyzer diagnostics — click any item to jump to source"
+                  data-tip="Combined Cargo & rust-analyzer diagnostics"
                 >
                   <AlertTriangle size={13} />
                   Diagnostics ({combinedDiagnostics().length})
@@ -902,7 +1170,7 @@ export function App() {
                   <button
                     class={`imperial-btn ${tuiCapture() ? "active-toggle" : ""}`}
                     onClick={() => setTuiCapture((v) => !v)}
-                    data-tip="TUI Capture Mode — Forwards Tab, Ctrl+*, Alt+*, and F1-F12 directly to running TUI apps (ir edit, ir pmon, vim)"
+                    data-tip="TUI Capture Mode — Forwards Tab, Ctrl+*, Alt+*, and F1-F12 directly to running TUI apps"
                   >
                     TUI Capture: {tuiCapture() ? "ON" : "OFF"}
                   </button>
@@ -1022,7 +1290,7 @@ export function App() {
           </section>
         </div>
 
-        {/* Right Imperial Context Column: Oracle / Forum / Logs */}
+        {/* Right Imperial Context Column */}
         <aside class="oracle-column">
           <div class="panel-heading">
             <span>
@@ -1032,9 +1300,15 @@ export function App() {
                   ? "📦 The Forum — Crates"
                   : rightPillar() === "pantheon"
                     ? "🧩 The Pantheon — Extensions"
-                    : rightPillar() === "tribunal"
-                      ? "🐞 The Tribunal — Debugger"
-                      : "🛡️ Sanctum Logs"}
+                    : rightPillar() === "annals"
+                      ? "🌿 The Annals — Git & Actions"
+                      : rightPillar() === "search"
+                        ? "🔎 Global Search & Replace"
+                        : rightPillar() === "tribunal"
+                          ? "🐞 The Tribunal — Debugger"
+                          : rightPillar() === "rusttools"
+                            ? "🔬 Deep Rust Tooling"
+                            : "🛡️ Sanctum Logs"}
             </span>
           </div>
 
@@ -1061,6 +1335,10 @@ export function App() {
             <Show when={rightPillar() === "pantheon"}>
               <PantheonPanel
                 workspaceRoot={workspaceRoot()}
+                activeCode={activeTab()?.content}
+                isRustFile={Boolean(activeTab()?.path.endsWith(".rs"))}
+                onInsertSnippet={insertSnippetIntoActiveTab}
+                onJumpToLine={(ln) => jumpInActiveFile(ln)}
                 onReportUpdated={(rep: PantheonStateReport) => {
                   setPantheonMissing(
                     rep.requirements.filter((r) => !r.installed).length
@@ -1069,15 +1347,41 @@ export function App() {
               />
             </Show>
 
+            <Show when={rightPillar() === "annals"}>
+              <GitStudioPanel workspaceRoot={workspaceRoot()} />
+            </Show>
+
+            <Show when={rightPillar() === "search"}>
+              <SearchPanel
+                workspaceRoot={workspaceRoot()}
+                onJumpToMatch={(path, name, line, column) =>
+                  openFileInTab(path, name, { line, column })
+                }
+                onWorkspaceModified={refreshManifestAndTree}
+              />
+            </Show>
+
             <Show when={rightPillar() === "tribunal"}>
               <DebugPanel
                 workspaceRoot={workspaceRoot()}
                 activeFilePath={activeTabPath()}
                 defaultBinaryName={selectedBin() || cargoInfo()?.binaries[0] || ""}
+                breakpoints={breakpoints()}
+                onAddBreakpoint={toggleBreakpoint}
+                onRemoveBreakpoint={toggleBreakpoint}
                 onJumpToLocation={(path, line) => {
                   const parts = path.split(/[/\\]/);
                   openFileInTab(path, parts[parts.length - 1] || path, { line });
                 }}
+              />
+            </Show>
+
+            <Show when={rightPillar() === "rusttools"}>
+              <RustToolsPanel
+                workspaceRoot={workspaceRoot()}
+                activeCode={activeTab()?.content ?? ""}
+                isRustFile={Boolean(activeTab()?.path.endsWith(".rs"))}
+                onJumpToLine={(ln) => jumpInActiveFile(ln)}
               />
             </Show>
 

@@ -10,7 +10,14 @@ use angeronia_core::forum::{
     install_crate_in_manifest, list_installed_crates, remove_crate_from_manifest, search_crates,
 };
 use angeronia_core::fs::{
-    WorkspaceNode, read_file_content, read_workspace_tree, write_file_content,
+    PersistedSession, QuickFileItem, WorkspaceNode, WorkspaceWatcher, create_dir_at,
+    create_file_at, delete_path, list_quick_files, load_session_state, read_file_content,
+    read_workspace_tree, rename_path, save_session_state, write_file_content,
+};
+use angeronia_core::git_studio::{
+    GhWorkflowRun, GitCommitNode, GitOverview, gh_list_workflows, gh_rerun_workflow, git_checkout,
+    git_commit, git_diff, git_discard, git_graph, git_overview, git_pull, git_push, git_stage,
+    git_unstage,
 };
 use angeronia_core::logging::{BoundedLogEntry, clear_logs, install_panic_hook, recent_logs};
 use angeronia_core::lsp::{LspCompletionItem, LspEvent, LspLocation, LspManager, LspStatus};
@@ -18,15 +25,21 @@ use angeronia_core::oracle::{
     OracleRunResult, OracleSnippet, extract_snippets, run_oracle_snippet,
 };
 use angeronia_core::pantheon::{
-    ConflictResolution, PantheonStateReport, evaluate_pantheon, load_all_extensions,
+    ConflictResolution, FrameworkInsight, FrameworkSnippet, PantheonStateReport,
+    analyze_framework_patterns, evaluate_pantheon, framework_snippets, load_all_extensions,
 };
 use angeronia_core::pty::PtyManager;
+use angeronia_core::rust_tools::{
+    RustStructureReport, ToolCommandReport, analyze_rust_structure, run_cargo_audit,
+    run_cargo_bench, run_cargo_expand,
+};
+use angeronia_core::search::{ReplaceReport, SearchMatch, replace_in_workspace, search_workspace};
 use angeronia_core::{SanctumStatus, get_sanctum_status};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use tauri::State;
 use tauri::ipc::Channel;
+use tauri::{Emitter, State};
 use tokio::sync::Mutex;
 
 struct AppState {
@@ -34,6 +47,7 @@ struct AppState {
     pty: PtyManager,
     lsp: LspManager,
     dap: DapManager,
+    watcher: WorkspaceWatcher,
 }
 
 #[tauri::command]
@@ -369,6 +383,185 @@ async fn dap_stop(state: State<'_, AppState>) -> Result<(), String> {
     Ok(())
 }
 
+// --- Phase 7: Core Ergonomics (FS CRUD, Watcher, Quick Open, Search, Session) ---
+
+#[tauri::command]
+fn fs_create_file(path: String) -> Result<(), String> {
+    create_file_at(&PathBuf::from(path))
+}
+
+#[tauri::command]
+fn fs_create_dir(path: String) -> Result<(), String> {
+    create_dir_at(&PathBuf::from(path))
+}
+
+#[tauri::command]
+fn fs_rename(old_path: String, new_path: String) -> Result<(), String> {
+    rename_path(&PathBuf::from(old_path), &PathBuf::from(new_path))
+}
+
+#[tauri::command]
+fn fs_delete(path: String) -> Result<(), String> {
+    delete_path(&PathBuf::from(path))
+}
+
+#[tauri::command]
+async fn fs_list_quick_files(root: String) -> Result<Vec<QuickFileItem>, String> {
+    tokio::task::spawn_blocking(move || list_quick_files(&PathBuf::from(root)))
+        .await
+        .map_err(|e| format!("Quick file list failed: {e}"))
+}
+
+#[tauri::command]
+fn fs_watch_workspace(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    root: String,
+) -> Result<(), String> {
+    state.watcher.watch(&PathBuf::from(root), move || {
+        let _ = app.emit("codex:fs-changed", ());
+    })
+}
+
+#[tauri::command]
+async fn workspace_search(
+    root: String,
+    query: String,
+    use_regex: bool,
+    case_sensitive: bool,
+) -> Result<Vec<SearchMatch>, String> {
+    tokio::task::spawn_blocking(move || {
+        search_workspace(&PathBuf::from(root), &query, use_regex, case_sensitive)
+    })
+    .await
+    .map_err(|e| format!("Search task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn workspace_replace(
+    root: String,
+    query: String,
+    replacement: String,
+    use_regex: bool,
+    case_sensitive: bool,
+) -> Result<ReplaceReport, String> {
+    tokio::task::spawn_blocking(move || {
+        replace_in_workspace(
+            &PathBuf::from(root),
+            &query,
+            &replacement,
+            use_regex,
+            case_sensitive,
+        )
+    })
+    .await
+    .map_err(|e| format!("Replace task failed: {e}"))?
+}
+
+#[tauri::command]
+fn session_load() -> PersistedSession {
+    load_session_state()
+}
+
+#[tauri::command]
+fn session_save(session: PersistedSession) -> Result<(), String> {
+    save_session_state(&session)
+}
+
+// --- Phase 8: Visual Git Studio & GitHub Actions ---
+
+#[tauri::command]
+async fn annals_overview(root: String) -> GitOverview {
+    git_overview(&PathBuf::from(root)).await
+}
+
+#[tauri::command]
+async fn annals_graph(root: String, limit: Option<usize>) -> Result<Vec<GitCommitNode>, String> {
+    git_graph(&PathBuf::from(root), limit.unwrap_or(35)).await
+}
+
+#[tauri::command]
+async fn annals_diff(root: String, file: String, staged: bool) -> Result<String, String> {
+    git_diff(&PathBuf::from(root), &file, staged).await
+}
+
+#[tauri::command]
+async fn annals_stage(root: String, file: String) -> Result<(), String> {
+    git_stage(&PathBuf::from(root), &file).await
+}
+
+#[tauri::command]
+async fn annals_unstage(root: String, file: String) -> Result<(), String> {
+    git_unstage(&PathBuf::from(root), &file).await
+}
+
+#[tauri::command]
+async fn annals_discard(root: String, file: String) -> Result<(), String> {
+    git_discard(&PathBuf::from(root), &file).await
+}
+
+#[tauri::command]
+async fn annals_commit(root: String, message: String) -> Result<String, String> {
+    git_commit(&PathBuf::from(root), &message).await
+}
+
+#[tauri::command]
+async fn annals_pull(root: String) -> Result<String, String> {
+    git_pull(&PathBuf::from(root)).await
+}
+
+#[tauri::command]
+async fn annals_push(root: String) -> Result<String, String> {
+    git_push(&PathBuf::from(root)).await
+}
+
+#[tauri::command]
+async fn annals_checkout(root: String, branch: String, create: bool) -> Result<String, String> {
+    git_checkout(&PathBuf::from(root), &branch, create).await
+}
+
+#[tauri::command]
+async fn annals_gh_workflows(root: String) -> Result<Vec<GhWorkflowRun>, String> {
+    gh_list_workflows(&PathBuf::from(root)).await
+}
+
+#[tauri::command]
+async fn annals_gh_rerun(root: String, run_id: u64) -> Result<String, String> {
+    gh_rerun_workflow(&PathBuf::from(root), run_id).await
+}
+
+// --- Phase 9 & 10: Active Framework Extensions & Deep Rust Tooling ---
+
+#[tauri::command]
+fn pantheon_snippets() -> Vec<FrameworkSnippet> {
+    framework_snippets()
+}
+
+#[tauri::command]
+fn pantheon_analyze_source(source: String) -> Vec<FrameworkInsight> {
+    analyze_framework_patterns(&source)
+}
+
+#[tauri::command]
+fn rust_analyze_structure(source: String) -> Result<RustStructureReport, String> {
+    analyze_rust_structure(&source)
+}
+
+#[tauri::command]
+async fn rust_cargo_expand(root: String, item_path: Option<String>) -> ToolCommandReport {
+    run_cargo_expand(&PathBuf::from(root), item_path).await
+}
+
+#[tauri::command]
+async fn rust_cargo_audit(root: String) -> ToolCommandReport {
+    run_cargo_audit(&PathBuf::from(root)).await
+}
+
+#[tauri::command]
+async fn rust_cargo_bench(root: String) -> ToolCommandReport {
+    run_cargo_bench(&PathBuf::from(root)).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     install_panic_hook();
@@ -378,6 +571,7 @@ pub fn run() {
         pty: PtyManager::new(),
         lsp: LspManager::new(),
         dap: DapManager::new(),
+        watcher: WorkspaceWatcher::new(),
     };
 
     tauri::Builder::default()
@@ -422,7 +616,35 @@ pub fn run() {
             dap_step_out,
             dap_stack_trace,
             dap_variables,
-            dap_stop
+            dap_stop,
+            fs_create_file,
+            fs_create_dir,
+            fs_rename,
+            fs_delete,
+            fs_list_quick_files,
+            fs_watch_workspace,
+            workspace_search,
+            workspace_replace,
+            session_load,
+            session_save,
+            annals_overview,
+            annals_graph,
+            annals_diff,
+            annals_stage,
+            annals_unstage,
+            annals_discard,
+            annals_commit,
+            annals_pull,
+            annals_push,
+            annals_checkout,
+            annals_gh_workflows,
+            annals_gh_rerun,
+            pantheon_snippets,
+            pantheon_analyze_source,
+            rust_analyze_structure,
+            rust_cargo_expand,
+            rust_cargo_audit,
+            rust_cargo_bench
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

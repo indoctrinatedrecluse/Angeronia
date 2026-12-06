@@ -46,6 +46,9 @@ interface DebugPanelProps {
   workspaceRoot: string;
   activeFilePath: string | null;
   defaultBinaryName: string;
+  breakpoints: BreakpointSpec[];
+  onAddBreakpoint: (file: string, line: number) => void;
+  onRemoveBreakpoint: (file: string, line: number) => void;
   onJumpToLocation: (path: string, line: number) => void;
 }
 
@@ -57,7 +60,8 @@ export function DebugPanel(props: DebugPanelProps) {
   });
   const [programPath, setProgramPath] = createSignal("");
   const [bpLine, setBpLine] = createSignal("1");
-  const [breakpoints, setBreakpoints] = createSignal<BreakpointSpec[]>([]);
+  const [watchExpr, setWatchExpr] = createSignal("");
+  const [watches, setWatches] = createSignal<string[]>([]);
   const [threadId, setThreadId] = createSignal<number>(1);
   const [frames, setFrames] = createSignal<StackFrameItem[]>([]);
   const [variables, setVariables] = createSignal<VariableItem[]>([]);
@@ -85,16 +89,18 @@ export function DebugPanel(props: DebugPanelProps) {
     if (!props.activeFilePath) return;
     const lineNum = Number.parseInt(bpLine(), 10);
     if (!Number.isFinite(lineNum) || lineNum < 1) return;
-    setBreakpoints((prev) => [
-      ...prev.filter((b) => !(b.file === props.activeFilePath && b.line === lineNum)),
-      { file: props.activeFilePath!, line: lineNum },
-    ]);
+    props.onAddBreakpoint(props.activeFilePath, lineNum);
   };
 
   const removeBreakpoint = (bp: BreakpointSpec) => {
-    setBreakpoints((prev) =>
-      prev.filter((b) => !(b.file === bp.file && b.line === bp.line))
-    );
+    props.onRemoveBreakpoint(bp.file, bp.line);
+  };
+
+  const addWatch = () => {
+    const expr = watchExpr().trim();
+    if (!expr || watches().includes(expr)) return;
+    setWatches((prev) => [...prev, expr]);
+    setWatchExpr("");
   };
 
   const launchDebug = async () => {
@@ -136,7 +142,7 @@ export function DebugPanel(props: DebugPanelProps) {
       const st = await invoke<DapStatus>("dap_launch", {
         program: prog,
         cwd: props.workspaceRoot,
-        breakpoints: breakpoints(),
+        breakpoints: props.breakpoints,
         onEvent: channel,
       });
       setStatus(st);
@@ -261,7 +267,7 @@ export function DebugPanel(props: DebugPanelProps) {
           </button>
         </div>
         <div class="installed-list">
-          <For each={breakpoints()}>
+          <For each={props.breakpoints}>
             {(bp) => (
               <div class="installed-row">
                 <button
@@ -303,6 +309,45 @@ export function DebugPanel(props: DebugPanelProps) {
           </div>
         </div>
       </Show>
+
+      <div class="ornate-card">
+        <h3>👁️ Watch Studio</h3>
+        <div class="forum-search-row">
+          <input
+            class="imperial-input"
+            value={watchExpr()}
+            onInput={(e) => setWatchExpr(e.currentTarget.value)}
+            placeholder="Watch variable name..."
+          />
+          <button type="button" class="imperial-btn" onClick={addWatch}>
+            <Plus size={12} /> Watch
+          </button>
+        </div>
+        <div class="installed-list">
+          <For each={watches()}>
+            {(w) => {
+              const matched = () => variables().find((v) => v.name === w);
+              return (
+                <div class="installed-row">
+                  <span>
+                    <strong>{w}</strong>:{" "}
+                    <span class="crest-subtitle">
+                      {matched()?.value ?? "(not in current scope)"}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    class="tab-close"
+                    onClick={() => setWatches((prev) => prev.filter((x) => x !== w))}
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </div>
+              );
+            }}
+          </For>
+        </div>
+      </div>
 
       <Show when={variables().length > 0}>
         <div class="ornate-card">

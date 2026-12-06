@@ -5,6 +5,8 @@ import {
   Decoration,
   DecorationSet,
   EditorView,
+  gutter,
+  GutterMarker,
   hoverTooltip,
   keymap,
   lineNumbers,
@@ -93,6 +95,28 @@ class OracleInlineWidget extends WidgetType {
   }
 }
 
+class BreakpointMarker extends GutterMarker {
+  toDOM() {
+    const dot = document.createElement("span");
+    dot.className = "cm-bp-dot";
+    dot.textContent = "●";
+    return dot;
+  }
+}
+
+const bpMarker = new BreakpointMarker();
+const setBreakpointsEffect = StateEffect.define<number[]>();
+
+const breakpointState = StateField.define<number[]>({
+  create: () => [],
+  update(lines, tr) {
+    for (const ef of tr.effects) {
+      if (ef.is(setBreakpointsEffect)) return ef.value;
+    }
+    return lines;
+  },
+});
+
 const setOracleInlineEffect = StateEffect.define<OracleInlinePreview[]>();
 
 const oracleInlineField = StateField.define<DecorationSet>({
@@ -145,9 +169,11 @@ interface CodeEditorProps {
   lspActive?: boolean;
   diagnostics?: EditorDiagnostic[];
   oraclePreviews?: OracleInlinePreview[];
+  breakpointLines?: number[];
   jumpTo?: JumpTarget;
   onChange?: (value: string) => void;
   onSave?: () => void;
+  onToggleBreakpoint?: (line: number) => void;
   onGotoLocation?: (path: string, line: number, column: number) => void;
 }
 
@@ -282,6 +308,24 @@ export function CodeEditor(props: CodeEditorProps) {
   const buildState = (doc: string, filePath: string) => {
     const isRust = filePath.endsWith(".rs");
     const extensions = [
+      breakpointState,
+      gutter({
+        class: "cm-bp-gutter",
+        lineMarker(editorView, line) {
+          const lineNo = editorView.state.doc.lineAt(line.from).number;
+          return editorView.state.field(breakpointState).includes(lineNo)
+            ? bpMarker
+            : null;
+        },
+        initialSpacer: () => bpMarker,
+        domEventHandlers: {
+          mousedown(editorView, line) {
+            const lineNo = editorView.state.doc.lineAt(line.from).number;
+            props.onToggleBreakpoint?.(lineNo);
+            return true;
+          },
+        },
+      }),
       lineNumbers(),
       lintGutter(),
       highlightActiveLineGutter(),
@@ -408,6 +452,14 @@ export function CodeEditor(props: CodeEditorProps) {
     if (!view) return;
     view.dispatch({
       effects: setOracleInlineEffect.of(previews),
+    });
+  });
+
+  createEffect(() => {
+    const bpLines = props.breakpointLines ?? [];
+    if (!view) return;
+    view.dispatch({
+      effects: setBreakpointsEffect.of(bpLines),
     });
   });
 

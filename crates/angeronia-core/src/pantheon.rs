@@ -107,6 +107,110 @@ pub struct PantheonStateReport {
     pub conflicts: Vec<ExtensionConflict>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct FrameworkSnippet {
+    pub extension_id: String,
+    pub title: String,
+    pub description: String,
+    pub code: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FrameworkInsight {
+    pub framework: String,
+    pub kind: String,
+    pub label: String,
+    pub line: u32,
+}
+
+/// Returns ready-to-insert framework snippets provided by active Pantheon extensions.
+pub fn framework_snippets() -> Vec<FrameworkSnippet> {
+    vec![
+        FrameworkSnippet {
+            extension_id: "ext-axum".to_string(),
+            title: "Axum Router + Handler".to_string(),
+            description: "Async HTTP GET endpoint with JSON response".to_string(),
+            code: "use axum::{routing::get, Json, Router};\n\nasync fn health() -> Json<serde_json::Value> {\n    Json(serde_json::json!({ \"status\": \"ok\" }))\n}\n\npub fn app() -> Router {\n    Router::new().route(\"/health\", get(health))\n}\n".to_string(),
+        },
+        FrameworkSnippet {
+            extension_id: "ext-leptos".to_string(),
+            title: "Leptos Reactive Component".to_string(),
+            description: "Signal-driven #[component] counter".to_string(),
+            code: "use leptos::prelude::*;\n\n#[component]\npub fn Counter() -> impl IntoView {\n    let (count, set_count) = signal(0);\n    view! {\n        <button on:click=move |_| *set_count.write() += 1>\n            \"Count: \" {count}\n        </button>\n    }\n}\n".to_string(),
+        },
+        FrameworkSnippet {
+            extension_id: "ext-dioxus".to_string(),
+            title: "Dioxus RSX Component".to_string(),
+            description: "Reactive rsx! UI component".to_string(),
+            code: "use dioxus::prelude::*;\n\n#[component]\npub fn App() -> Element {\n    let mut count = use_signal(|| 0);\n    rsx! {\n        button { onclick: move |_| count += 1, \"Clicks: {count}\" }\n    }\n}\n".to_string(),
+        },
+        FrameworkSnippet {
+            extension_id: "ext-bevy".to_string(),
+            title: "Bevy ECS System".to_string(),
+            description: "Component + Query system for Bevy".to_string(),
+            code: "use bevy::prelude::*;\n\n#[derive(Component)]\npub struct Velocity(pub Vec2);\n\npub fn move_entities(mut query: Query<(&mut Transform, &Velocity)>, time: Res<Time>) {\n    for (mut tf, vel) in &mut query {\n        tf.translation += (vel.0 * time.delta_secs()).extend(0.0);\n    }\n}\n".to_string(),
+        },
+        FrameworkSnippet {
+            extension_id: "ext-sqlx".to_string(),
+            title: "SQLx Typed Query".to_string(),
+            description: "Compile-time checked PostgreSQL/SQLite query".to_string(),
+            code: "pub async fn fetch_user_count(pool: &sqlx::PgPool) -> Result<i64, sqlx::Error> {\n    let row: (i64,) = sqlx::query_as(\"SELECT COUNT(*) FROM users\")\n        .fetch_one(pool)\n        .await?;\n    Ok(row.0)\n}\n".to_string(),
+        },
+        FrameworkSnippet {
+            extension_id: "ext-tauri".to_string(),
+            title: "Tauri v2 Command".to_string(),
+            description: "Async #[tauri::command] handler".to_string(),
+            code: "#[tauri::command]\npub async fn greet_sanctum(name: String) -> Result<String, String> {\n    Ok(format!(\"Ave, {name}!\"))\n}\n".to_string(),
+        },
+    ]
+}
+
+/// Scans Rust source for framework-specific patterns (Axum routes, Leptos/Dioxus components, Bevy systems, Tauri commands).
+pub fn analyze_framework_patterns(source: &str) -> Vec<FrameworkInsight> {
+    let mut insights = Vec::new();
+    for (idx, line) in source.lines().enumerate() {
+        let trimmed = line.trim();
+        let ln = (idx + 1) as u32;
+        if trimmed.contains(".route(") {
+            insights.push(FrameworkInsight {
+                framework: "Axum".to_string(),
+                kind: "Route".to_string(),
+                label: trimmed.chars().take(80).collect(),
+                line: ln,
+            });
+        } else if trimmed.starts_with("#[component]") {
+            insights.push(FrameworkInsight {
+                framework: "Leptos/Dioxus".to_string(),
+                kind: "Component".to_string(),
+                label: trimmed.to_string(),
+                line: ln,
+            });
+        } else if trimmed.starts_with("#[tauri::command]") {
+            insights.push(FrameworkInsight {
+                framework: "Tauri".to_string(),
+                kind: "Command".to_string(),
+                label: trimmed.to_string(),
+                line: ln,
+            });
+        } else if trimmed.contains("Query<") && trimmed.contains("fn ") {
+            insights.push(FrameworkInsight {
+                framework: "Bevy".to_string(),
+                kind: "ECS System".to_string(),
+                label: trimmed.chars().take(80).collect(),
+                line: ln,
+            });
+        } else if trimmed.contains("sqlx::query") {
+            insights.push(FrameworkInsight {
+                framework: "SQLx".to_string(),
+                kind: "Query".to_string(),
+                label: trimmed.chars().take(80).collect(),
+                line: ln,
+            });
+        }
+    }
+    insights
+}
+
 /// Built-in ecosystem extensions for popular Rust frontend & backend stacks.
 pub fn builtin_extensions() -> Vec<ExtensionManifest> {
     vec![

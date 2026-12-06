@@ -268,6 +268,15 @@ body,
   gap: 6px;
 }
 
+.codex-new-form {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--gold-dim);
+  background: rgba(10, 6, 18, 0.85);
+}
+
 /* Main Workspace */
 .sanctum-body {
   display: grid;
@@ -1026,6 +1035,132 @@ body,
   font-family: "JetBrains Mono", monospace;
   font-size: 11px;
   color: var(--parchment-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Breakpoint Gutter */
+.cm-bp-gutter {
+  width: 14px;
+  cursor: pointer;
+}
+
+.cm-bp-dot {
+  color: #ef4444;
+  font-size: 11px;
+  line-height: 1;
+}
+
+/* Command Palette */
+.palette-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: rgba(6, 4, 12, 0.72);
+  backdrop-filter: blur(4px);
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 88px;
+}
+
+.palette-modal {
+  width: min(620px, 92vw);
+  border-radius: 12px;
+  background: linear-gradient(180deg, #1a102b, #0e0918);
+  border: 1px solid var(--gold);
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.85), 0 0 24px var(--tyrian-glow);
+  overflow: hidden;
+}
+
+.palette-input {
+  width: 100%;
+  padding: 13px 16px;
+  border: none;
+  border-bottom: 1px solid var(--gold-dim);
+  background: transparent;
+  color: var(--parchment);
+  font-size: 14px;
+  outline: none;
+}
+
+.palette-list {
+  max-height: 340px;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.palette-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--parchment);
+  font-size: 13px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.palette-item:hover,
+.palette-item.selected {
+  background: rgba(107, 33, 168, 0.32);
+  border-color: var(--gold-dim);
+  color: var(--gold-bright);
+}
+
+.palette-item-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Git Graph */
+.git-graph-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.git-graph-row {
+  display: grid;
+  grid-template-columns: 64px 1fr;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: rgba(10, 6, 18, 0.65);
+}
+
+.git-lane-svg {
+  display: block;
+}
+
+.git-commit-meta {
+  min-width: 0;
+}
+
+.git-commit-top {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.git-commit-subj {
+  font-size: 12px;
+  color: var(--parchment);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

@@ -2,11 +2,14 @@ pub mod dap;
 pub mod forge;
 pub mod forum;
 pub mod fs;
+pub mod git_studio;
 pub mod logging;
 pub mod lsp;
 pub mod oracle;
 pub mod pantheon;
 pub mod pty;
+pub mod rust_tools;
+pub mod search;
 
 use serde::Serialize;
 

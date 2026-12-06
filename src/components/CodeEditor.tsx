@@ -1,4 +1,4 @@
-import { onCleanup, onMount } from "solid-js";
+import { createEffect, onCleanup, onMount } from "solid-js";
 import { EditorState } from "@codemirror/state";
 import {
   EditorView,
@@ -16,9 +16,18 @@ import {
 } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
 
+export interface JumpTarget {
+  line: number;
+  column?: number;
+  nonce: number;
+}
+
 interface CodeEditorProps {
-  initialCode: string;
+  filePath: string;
+  value: string;
+  jumpTo?: JumpTarget;
   onChange?: (value: string) => void;
+  onSave?: () => void;
 }
 
 const imperialRomanTheme = EditorView.theme(
@@ -49,11 +58,11 @@ const imperialRomanTheme = EditorView.theme(
       paddingRight: "6px",
     },
     ".cm-activeLineGutter": {
-      backgroundColor: "rgba(229, 184, 75, 0.12)",
+      backgroundColor: "rgba(229, 184, 75, 0.14)",
       color: "#f5d061",
     },
     ".cm-activeLine": {
-      backgroundColor: "rgba(126, 34, 206, 0.12)",
+      backgroundColor: "rgba(126, 34, 206, 0.14)",
     },
     ".cm-matchingBracket": {
       backgroundColor: "rgba(229, 184, 75, 0.25)",
@@ -80,34 +89,82 @@ const imperialHighlightStyle = HighlightStyle.define([
 export function CodeEditor(props: CodeEditorProps) {
   let containerRef: HTMLDivElement | undefined;
   let view: EditorView | undefined;
+  let currentLoadedPath = "";
+
+  const buildState = (doc: string, filePath: string) => {
+    const isRust = filePath.endsWith(".rs");
+    const extensions = [
+      lineNumbers(),
+      highlightActiveLineGutter(),
+      highlightActiveLine(),
+      history(),
+      bracketMatching(),
+      imperialRomanTheme,
+      syntaxHighlighting(imperialHighlightStyle),
+      keymap.of([
+        {
+          key: "Mod-s",
+          run: () => {
+            props.onSave?.();
+            return true;
+          },
+        },
+        ...defaultKeymap,
+        ...historyKeymap,
+      ]),
+      EditorView.updateListener.of((update) => {
+        if (update.docChanged) {
+          props.onChange?.(update.state.doc.toString());
+        }
+      }),
+    ];
+
+    if (isRust) {
+      extensions.push(rust());
+    }
+
+    return EditorState.create({ doc, extensions });
+  };
 
   onMount(() => {
     if (!containerRef) return;
-
-    const state = EditorState.create({
-      doc: props.initialCode,
-      extensions: [
-        lineNumbers(),
-        highlightActiveLineGutter(),
-        highlightActiveLine(),
-        history(),
-        bracketMatching(),
-        rust(),
-        imperialRomanTheme,
-        syntaxHighlighting(imperialHighlightStyle),
-        keymap.of([...defaultKeymap, ...historyKeymap]),
-        EditorView.updateListener.of((update) => {
-          if (update.docChanged && props.onChange) {
-            props.onChange(update.state.doc.toString());
-          }
-        }),
-      ],
-    });
-
+    currentLoadedPath = props.filePath;
     view = new EditorView({
-      state,
+      state: buildState(props.value, props.filePath),
       parent: containerRef,
     });
+  });
+
+  createEffect(() => {
+    const nextPath = props.filePath;
+    const nextVal = props.value;
+    if (!view) return;
+
+    if (nextPath !== currentLoadedPath) {
+      currentLoadedPath = nextPath;
+      view.setState(buildState(nextVal, nextPath));
+    } else if (view.state.doc.toString() !== nextVal) {
+      view.dispatch({
+        changes: { from: 0, to: view.state.doc.length, insert: nextVal },
+      });
+    }
+  });
+
+  createEffect(() => {
+    const target = props.jumpTo;
+    if (!target || !view) return;
+    const clampedLine = Math.max(
+      1,
+      Math.min(target.line, view.state.doc.lines)
+    );
+    const lineInfo = view.state.doc.line(clampedLine);
+    const colOffset = Math.max(0, (target.column ?? 1) - 1);
+    const pos = Math.min(lineInfo.from + colOffset, lineInfo.to);
+    view.dispatch({
+      selection: { anchor: pos },
+      effects: EditorView.scrollIntoView(pos, { y: "center" }),
+    });
+    view.focus();
   });
 
   onCleanup(() => {

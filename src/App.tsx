@@ -1,16 +1,27 @@
-import { createSignal, onMount, Show } from "solid-js";
-import { invoke } from "@tauri-apps/api/core";
+import { createSignal, For, onMount, Show } from "solid-js";
+import { Channel, invoke } from "@tauri-apps/api/core";
+import { open } from "@tauri-apps/plugin-dialog";
 import {
-  Sparkles,
-  Package,
-  ScrollText,
+  FolderOpen,
+  Save,
   Play,
   Hammer,
+  CheckCircle2,
+  FlaskConical,
+  Sparkles,
+  Square,
+  Terminal as TerminalIcon,
+  AlertTriangle,
+  ScrollText,
   FileCode2,
+  X,
+  RotateCw,
   ShieldCheck,
 } from "lucide-solid";
 import angeroniaIcon from "./assets/angeronia-icon.png";
-import { CodeEditor } from "./components/CodeEditor";
+import { CodeEditor, JumpTarget } from "./components/CodeEditor";
+import { FileTree, WorkspaceNode } from "./components/FileTree";
+import { TerminalPanel } from "./components/TerminalPanel";
 import "./App.css";
 
 interface SanctumStatus {
@@ -20,55 +31,251 @@ interface SanctumStatus {
   modules: string[];
 }
 
-type Pillar = "scriptorium" | "oracle" | "forum" | "forge";
-
-const STARTER_RUST_SNIPPET = `//! Angeronia Sanctum — Sample Rust Oracle Snippet
-use std::fmt;
-
-#[derive(Debug)]
-struct OracleProphecy {
-    deity: &'static str,
-    secret: &'static str,
+interface CargoWorkspaceInfo {
+  workspace_root: string;
+  packages: string[];
+  binaries: string[];
+  has_cargo_toml: boolean;
 }
 
-impl fmt::Display for OracleProphecy {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "🏛️ {}: \\"{}\\"", self.deity, self.secret)
+interface OpenTab {
+  path: string;
+  name: string;
+  content: string;
+  savedContent: string;
+}
+
+interface ForgeDiagnostic {
+  level: string;
+  message: string;
+  file?: string;
+  line?: number;
+  column?: number;
+  rendered?: string;
+}
+
+interface LogLine {
+  text: string;
+  kind: "stdout" | "stderr" | "cmd" | "ok" | "err";
+}
+
+type ForgeEvent =
+  | { kind: "started"; command: string }
+  | {
+      kind: "diagnostic";
+      level: string;
+      message: string;
+      file?: string;
+      line?: number;
+      column?: number;
+      rendered?: string;
     }
-}
+  | { kind: "stdout"; line: string }
+  | { kind: "stderr"; line: string }
+  | { kind: "finished"; success: boolean; code: number; duration_ms: number };
 
-fn main() {
-    let prophecy = OracleProphecy {
-        deity: "Angerona",
-        secret: "Silentium et Ferrum — Rust without compromise",
-    };
-    println!("{prophecy}");
-}
-`;
+type ForgeTab = "terminal" | "diagnostics" | "output";
 
 export function App() {
-  const [activePillar, setActivePillar] = createSignal<Pillar>("scriptorium");
-  const [code, setCode] = createSignal(STARTER_RUST_SNIPPET);
   const [status, setStatus] = createSignal<SanctumStatus>({
     app_name: "Angeronia",
     motto: "Silentium et Ferrum — Secrets of Rust Revealed",
     rust_edition: "2024",
-    modules: [
-      "Scriptorium (Editor)",
-      "The Oracle (Live Snippets)",
-      "The Forum (Crates Browser)",
-      "The Forge (Build & PTY)",
-    ],
+    modules: [],
   });
+
+  const [workspaceRoot, setWorkspaceRoot] = createSignal<string>("");
+  const [tree, setTree] = createSignal<WorkspaceNode[]>([]);
+  const [cargoInfo, setCargoInfo] = createSignal<CargoWorkspaceInfo | null>(null);
+  const [selectedBin, setSelectedBin] = createSignal<string>("");
+  const [releaseMode, setReleaseMode] = createSignal(false);
+
+  const [tabs, setTabs] = createSignal<OpenTab[]>([]);
+  const [activeTabPath, setActiveTabPath] = createSignal<string | null>(null);
+  const [jumpTarget, setJumpTarget] = createSignal<JumpTarget | undefined>();
+
+  const [forgeTab, setForgeTab] = createSignal<ForgeTab>("diagnostics");
+  const [forgeRunning, setForgeRunning] = createSignal(false);
+  const [logs, setLogs] = createSignal<LogLine[]>([]);
+  const [diagnostics, setDiagnostics] = createSignal<ForgeDiagnostic[]>([]);
+  const [ptyNonce, setPtyNonce] = createSignal(0);
 
   onMount(async () => {
     try {
       const res = await invoke<SanctumStatus>("sanctum_status");
       setStatus(res);
     } catch {
-      // Running in standalone Vite browser preview without Tauri host
+      // Standalone browser preview fallback
     }
   });
+
+  const activeTab = () => tabs().find((t) => t.path === activeTabPath()) ?? null;
+
+  const loadWorkspace = async (root: string) => {
+    setWorkspaceRoot(root);
+    setTabs([]);
+    setActiveTabPath(null);
+    setDiagnostics([]);
+    setLogs([]);
+
+    const [nodes, info] = await Promise.all([
+      invoke<WorkspaceNode[]>("open_workspace_tree", { root }),
+      invoke<CargoWorkspaceInfo>("inspect_workspace", { root }),
+    ]);
+
+    setTree(nodes);
+    setCargoInfo(info);
+    setSelectedBin(info.binaries[0] ?? "");
+    setPtyNonce((n) => n + 1);
+  };
+
+  const handleOpenFolder = async () => {
+    const selected = await open({
+      directory: true,
+      multiple: false,
+      title: "Open Rust Sanctum (Workspace Folder)",
+    });
+    if (typeof selected === "string" && selected.length > 0) {
+      await loadWorkspace(selected);
+    }
+  };
+
+  const openFileInTab = async (path: string, name: string, jump?: { line: number; column?: number }) => {
+    const existing = tabs().find((t) => t.path === path);
+    if (existing) {
+      setActiveTabPath(path);
+      if (jump) {
+        setJumpTarget({ line: jump.line, column: jump.column, nonce: Date.now() });
+      }
+      return;
+    }
+
+    const content = await invoke<string>("read_file", { path });
+    setTabs((prev) => [...prev, { path, name, content, savedContent: content }]);
+    setActiveTabPath(path);
+    if (jump) {
+      setJumpTarget({ line: jump.line, column: jump.column, nonce: Date.now() });
+    }
+  };
+
+  const handleSelectNode = (node: WorkspaceNode) => {
+    if (!node.is_dir) {
+      openFileInTab(node.path, node.name).catch((err) => {
+        setLogs((prev) => [...prev, { text: `Failed to open ${node.name}: ${err}`, kind: "err" }]);
+      });
+    }
+  };
+
+  const updateActiveContent = (next: string) => {
+    const current = activeTabPath();
+    if (!current) return;
+    setTabs((prev) =>
+      prev.map((t) => (t.path === current ? { ...t, content: next } : t))
+    );
+  };
+
+  const saveActiveTab = async () => {
+    const tab = activeTab();
+    if (!tab) return;
+    await invoke("save_file", { path: tab.path, content: tab.content });
+    setTabs((prev) =>
+      prev.map((t) =>
+        t.path === tab.path ? { ...t, savedContent: tab.content } : t
+      )
+    );
+  };
+
+  const closeTab = (path: string, e: MouseEvent) => {
+    e.stopPropagation();
+    const nextTabs = tabs().filter((t) => t.path !== path);
+    setTabs(nextTabs);
+    if (activeTabPath() === path) {
+      setActiveTabPath(nextTabs.length ? nextTabs[nextTabs.length - 1].path : null);
+    }
+  };
+
+  const triggerForge = async (action: "check" | "build" | "run" | "test" | "clippy") => {
+    const root = workspaceRoot();
+    if (!root || forgeRunning()) return;
+
+    // Auto-save dirty tabs before invoking Cargo
+    for (const tab of tabs()) {
+      if (tab.content !== tab.savedContent) {
+        await invoke("save_file", { path: tab.path, content: tab.content });
+        setTabs((prev) =>
+          prev.map((t) =>
+            t.path === tab.path ? { ...t, savedContent: tab.content } : t
+          )
+        );
+      }
+    }
+
+    setForgeRunning(true);
+    setDiagnostics([]);
+    setLogs([]);
+    setForgeTab(action === "run" || action === "test" ? "output" : "diagnostics");
+
+    const channel = new Channel<ForgeEvent>();
+    channel.onmessage = (ev) => {
+      if (ev.kind === "started") {
+        setLogs((prev) => [...prev, { text: `$ ${ev.command}`, kind: "cmd" }]);
+      } else if (ev.kind === "diagnostic") {
+        setDiagnostics((prev) => [
+          ...prev,
+          {
+            level: ev.level,
+            message: ev.message,
+            file: ev.file,
+            line: ev.line,
+            column: ev.column,
+            rendered: ev.rendered,
+          },
+        ]);
+        if (ev.rendered) {
+          setLogs((prev) => [...prev, { text: ev.rendered!, kind: "stderr" }]);
+        }
+      } else if (ev.kind === "stdout") {
+        setLogs((prev) => [...prev, { text: ev.line, kind: "stdout" }]);
+      } else if (ev.kind === "stderr") {
+        setLogs((prev) => [...prev, { text: ev.line, kind: "stderr" }]);
+      } else if (ev.kind === "finished") {
+        setForgeRunning(false);
+        const summary = `Process exited with code ${ev.code} in ${(ev.duration_ms / 1000).toFixed(2)}s`;
+        setLogs((prev) => [
+          ...prev,
+          { text: summary, kind: ev.success ? "ok" : "err" },
+        ]);
+      }
+    };
+
+    try {
+      await invoke("run_forge", {
+        root,
+        action,
+        release: releaseMode(),
+        bin: selectedBin() || null,
+        onEvent: channel,
+      });
+    } catch (err) {
+      setForgeRunning(false);
+      setLogs((prev) => [...prev, { text: String(err), kind: "err" }]);
+    }
+  };
+
+  const stopForge = async () => {
+    await invoke("stop_forge").catch(() => {});
+    setForgeRunning(false);
+  };
+
+  const jumpToDiagnostic = (diag: ForgeDiagnostic) => {
+    if (!diag.file) return;
+    const parts = diag.file.split(/[/\\]/);
+    const name = parts[parts.length - 1] || diag.file;
+    openFileInTab(diag.file, name, {
+      line: diag.line ?? 1,
+      column: diag.column,
+    }).catch(() => {});
+  };
 
   return (
     <div class="imperial-shell">
@@ -87,168 +294,366 @@ export function App() {
         <div class="header-actions">
           <button
             class="imperial-btn"
-            onClick={() => setActivePillar("oracle")}
-            title="Inspect live snippet preview"
+            onClick={handleOpenFolder}
+            data-tip="Open Sanctum — Select any local Rust/Cargo project folder"
           >
-            <Sparkles size={14} />
-            Invoke Oracle
+            <FolderOpen size={14} />
+            Open Sanctum
           </button>
+
           <button
             class="imperial-btn"
-            onClick={() => setActivePillar("forum")}
-            title="Browse official crates.io registry"
+            disabled={!activeTab() || activeTab()!.content === activeTab()!.savedContent}
+            onClick={saveActiveTab}
+            data-tip="Seal Scroll (Ctrl+S) — Save active file changes to disk"
           >
-            <Package size={14} />
-            The Forum
+            <Save size={14} />
+            Save
           </button>
+
+          <Show when={(cargoInfo()?.binaries.length ?? 0) > 1}>
+            <select
+              class="imperial-select"
+              value={selectedBin()}
+              onChange={(e) => setSelectedBin(e.currentTarget.value)}
+              data-tip="Select target binary crate for Cargo build & run"
+            >
+              <For each={cargoInfo()?.binaries ?? []}>
+                {(bin) => <option value={bin}>{bin}</option>}
+              </For>
+            </select>
+          </Show>
+
           <button
-            class="imperial-btn primary"
-            onClick={() => setActivePillar("forge")}
-            title="Build & Run via Cargo"
+            class={`imperial-btn ${releaseMode() ? "active-toggle" : ""}`}
+            onClick={() => setReleaseMode((r) => !r)}
+            data-tip="Toggle Debug vs --release optimization profile"
           >
-            <Play size={14} />
-            Forge & Run
+            {releaseMode() ? "Release" : "Debug"}
           </button>
+
+          <button
+            class="imperial-btn"
+            disabled={!workspaceRoot() || forgeRunning()}
+            onClick={() => triggerForge("check")}
+            data-tip="Augury (cargo check) — Fast type & borrow-checker verification"
+          >
+            <CheckCircle2 size={14} />
+            Check
+          </button>
+
+          <button
+            class="imperial-btn"
+            disabled={!workspaceRoot() || forgeRunning()}
+            onClick={() => triggerForge("clippy")}
+            data-tip="Censor (cargo clippy) — Run Rust lints & idiomatic checks"
+          >
+            <Sparkles size={14} />
+            Clippy
+          </button>
+
+          <button
+            class="imperial-btn"
+            disabled={!workspaceRoot() || forgeRunning()}
+            onClick={() => triggerForge("test")}
+            data-tip="Trial (cargo test) — Execute unit & integration tests"
+          >
+            <FlaskConical size={14} />
+            Test
+          </button>
+
+          <button
+            class="imperial-btn"
+            disabled={!workspaceRoot() || forgeRunning()}
+            onClick={() => triggerForge("build")}
+            data-tip="The Forge (cargo build) — Compile workspace artifacts"
+          >
+            <Hammer size={14} />
+            Build
+          </button>
+
+          <Show
+            when={!forgeRunning()}
+            fallback={
+              <button
+                class="imperial-btn danger"
+                onClick={stopForge}
+                data-tip="Halt The Forge — Terminate active Cargo process"
+              >
+                <Square size={14} />
+                Stop
+              </button>
+            }
+          >
+            <button
+              class="imperial-btn primary"
+              disabled={!workspaceRoot()}
+              onClick={() => triggerForge("run")}
+              data-tip="Ignite (cargo run) — Compile and execute the active binary"
+            >
+              <Play size={14} />
+              Run
+            </button>
+          </Show>
         </div>
       </header>
 
-      {/* Main 4-Column Sanctum Layout */}
+      {/* Main 3-Column Sanctum Body */}
       <main class="sanctum-body">
         {/* Left Pillar Rail */}
         <nav class="pillar-rail" aria-label="Sanctum Pillars">
           <button
-            class={`pillar-tab ${activePillar() === "scriptorium" ? "active" : ""}`}
-            onClick={() => setActivePillar("scriptorium")}
-            title="Scriptorium — Code Editor"
+            class="pillar-tab active"
+            data-tip="Scriptorium — File Codex & CodeMirror 6 Rust Editor"
           >
             <ScrollText size={20} />
           </button>
           <button
-            class={`pillar-tab ${activePillar() === "oracle" ? "active" : ""}`}
-            onClick={() => setActivePillar("oracle")}
-            title="The Oracle — Live Snippet Preview"
+            class={`pillar-tab ${forgeTab() === "diagnostics" ? "active" : ""}`}
+            onClick={() => setForgeTab("diagnostics")}
+            data-tip="The Forge Diagnostics — Clickable compiler errors & warnings"
           >
-            <Sparkles size={20} />
+            <AlertTriangle size={20} />
           </button>
           <button
-            class={`pillar-tab ${activePillar() === "forum" ? "active" : ""}`}
-            onClick={() => setActivePillar("forum")}
-            title="The Forum — Crates Browser"
+            class={`pillar-tab ${forgeTab() === "terminal" ? "active" : ""}`}
+            onClick={() => setForgeTab("terminal")}
+            data-tip="The Forge PTY — Interactive PowerShell/Bash terminal"
           >
-            <Package size={20} />
-          </button>
-          <button
-            class={`pillar-tab ${activePillar() === "forge" ? "active" : ""}`}
-            onClick={() => setActivePillar("forge")}
-            title="The Forge — Build & Terminal"
-          >
-            <Hammer size={20} />
+            <TerminalIcon size={20} />
           </button>
         </nav>
 
-        {/* Left Sidebar */}
+        {/* Codex File Explorer */}
         <aside class="sanctum-sidebar">
           <div class="panel-heading">
             <span>Codex</span>
-            <span>src/</span>
+            <span>{cargoInfo()?.packages[0] ?? "No Project"}</span>
           </div>
-          <div class="scroll-tree">
-            <div class="tree-item active">
-              <FileCode2 size={15} />
-              <span>main.rs</span>
-            </div>
-            <div class="tree-item">
-              <FileCode2 size={15} />
-              <span>Cargo.toml</span>
-            </div>
-          </div>
-        </aside>
-
-        {/* Center CodeMirror 6 Scriptorium */}
-        <section class="scriptorium-stage">
-          <div class="editor-tabs">
-            <div class="editor-tab">
-              <FileCode2 size={14} />
-              <span>main.rs</span>
-            </div>
-          </div>
-          <CodeEditor initialCode={code()} onChange={setCode} />
-        </section>
-
-        {/* Right Imperial Context Column */}
-        <aside class="oracle-column">
-          <div class="panel-heading">
-            <span>
-              {activePillar() === "forum"
-                ? "The Forum — Crates"
-                : activePillar() === "forge"
-                  ? "The Forge — Output"
-                  : "The Oracle — Preview"}
-            </span>
-          </div>
-
-          <div class="oracle-content">
-            <Show when={activePillar() === "scriptorium" || activePillar() === "oracle"}>
-              <div class="ornate-card">
-                <h3>🔮 Contained Snippet Oracle</h3>
-                <p>
-                  Live inline previews for <code>fn main()</code>,{" "}
-                  <code>#[test]</code>, and doc-tests will render here and
-                  directly inside CodeMirror 6.
-                </p>
-                <div class="badge-row">
-                  <span class="gold-badge">{code().split("\n").length} lines</span>
-                  <span class="gold-badge">tree-sitter-rust</span>
-                  <span class="gold-badge">Edition {status().rust_edition}</span>
+          <div class="codex-scroll">
+            <Show
+              when={tree().length > 0}
+              fallback={
+                <div class="codex-empty">
+                  Open a Rust project folder using <strong>Open Sanctum</strong> to inspect files, edit code, and run Cargo.
                 </div>
-              </div>
+              }
+            >
+              <FileTree
+                nodes={tree()}
+                activePath={activeTabPath()}
+                onSelectFile={handleSelectNode}
+              />
             </Show>
-
-            <Show when={activePillar() === "forum"}>
-              <div class="ornate-card">
-                <h3>🏛️ The Crates Forum</h3>
-                <p>
-                  Graphical browser for <strong>crates.io</strong>,{" "}
-                  <strong>docs.rs</strong>, and feature-flag installation via{" "}
-                  <code>toml_edit</code> &amp; <code>cargo_metadata</code>.
-                </p>
-              </div>
-            </Show>
-
-            <Show when={activePillar() === "forge"}>
-              <div class="ornate-card">
-                <h3>⚒️ The Cargo Forge</h3>
-                <p>
-                  Structured <code>cargo build/run</code> diagnostics and an
-                  embedded <code>xterm.js</code> + <code>portable-pty</code>{" "}
-                  terminal.
-                </p>
-              </div>
-            </Show>
-
-            <div class="ornate-card">
-              <h3>🕯️ Sanctum Engine</h3>
-              <p>
-                Powered by <code>angeronia-core</code> inside a Tauri v2
-                Monolith.
-              </p>
-              <div class="badge-row">
-                {status().modules.map((mod) => (
-                  <span class="gold-badge">{mod}</span>
-                ))}
-              </div>
-            </div>
           </div>
         </aside>
+
+        {/* Center Scriptorium + Bottom Forge Split */}
+        <div class="workspace-main">
+          <section class="scriptorium-stage">
+            <div class="editor-tabs">
+              <For each={tabs()}>
+                {(tab) => {
+                  const isDirty = () => tab.content !== tab.savedContent;
+                  return (
+                    <div
+                      class={`editor-tab ${activeTabPath() === tab.path ? "active" : ""}`}
+                      onClick={() => setActiveTabPath(tab.path)}
+                    >
+                      <FileCode2 size={13} />
+                      <span>{tab.name}</span>
+                      <Show when={isDirty()}>
+                        <span class="dirty-dot">•</span>
+                      </Show>
+                      <button
+                        type="button"
+                        class="tab-close"
+                        onClick={(e) => closeTab(tab.path, e)}
+                        title="Close tab"
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
+                  );
+                }}
+              </For>
+            </div>
+
+            <Show
+              when={activeTab()}
+              fallback={
+                <div class="scriptorium-empty">
+                  <div class="ornate-welcome">
+                    <h2>🏛️ The Scriptorium Awaits</h2>
+                    <p>
+                      Open any Rust workspace on disk to browse its Codex, edit
+                      with CodeMirror 6, inspect Cargo diagnostics, and run an
+                      interactive Forge terminal.
+                    </p>
+                    <button class="imperial-btn primary" onClick={handleOpenFolder}>
+                      <FolderOpen size={15} />
+                      Open Rust Workspace
+                    </button>
+                  </div>
+                </div>
+              }
+            >
+              {(tab) => (
+                <CodeEditor
+                  filePath={tab().path}
+                  value={tab().content}
+                  jumpTo={jumpTarget()}
+                  onChange={updateActiveContent}
+                  onSave={saveActiveTab}
+                />
+              )}
+            </Show>
+          </section>
+
+          {/* The Forge Bottom Deck */}
+          <section class="forge-deck">
+            <div class="forge-bar">
+              <div class="forge-tabs">
+                <button
+                  class={`forge-tab ${forgeTab() === "diagnostics" ? "active" : ""}`}
+                  onClick={() => setForgeTab("diagnostics")}
+                  data-tip="Structured compiler diagnostics — click any item to jump to source"
+                >
+                  <AlertTriangle size={13} />
+                  Diagnostics ({diagnostics().length})
+                </button>
+                <button
+                  class={`forge-tab ${forgeTab() === "output" ? "active" : ""}`}
+                  onClick={() => setForgeTab("output")}
+                  data-tip="Raw Cargo build & execution stdout/stderr stream"
+                >
+                  <Hammer size={13} />
+                  Forge Output
+                </button>
+                <button
+                  class={`forge-tab ${forgeTab() === "terminal" ? "active" : ""}`}
+                  onClick={() => setForgeTab("terminal")}
+                  data-tip="Interactive shell bound to your workspace directory"
+                >
+                  <TerminalIcon size={13} />
+                  Terminal
+                </button>
+              </div>
+
+              <Show when={forgeTab() === "terminal" && workspaceRoot()}>
+                <button
+                  class="imperial-btn"
+                  onClick={() => setPtyNonce((n) => n + 1)}
+                  data-tip="Respawn interactive shell in workspace root"
+                >
+                  <RotateCw size={12} />
+                  Respawn
+                </button>
+              </Show>
+            </div>
+
+            <div class="forge-body">
+              <Show when={forgeTab() === "diagnostics"}>
+                <div class="diag-list">
+                  <Show
+                    when={diagnostics().length > 0}
+                    fallback={
+                      <div class="codex-empty">
+                        No compiler diagnostics yet. Run <strong>Check</strong>,{" "}
+                        <strong>Clippy</strong>, or <strong>Build</strong>.
+                      </div>
+                    }
+                  >
+                    <For each={diagnostics()}>
+                      {(diag) => (
+                        <button
+                          type="button"
+                          class="diag-item"
+                          onClick={() => jumpToDiagnostic(diag)}
+                        >
+                          <div>
+                            <span
+                              class={`diag-level ${
+                                diag.level === "error" ? "error" : "warning"
+                              }`}
+                            >
+                              {diag.level}
+                            </span>{" "}
+                            <span>{diag.message}</span>
+                          </div>
+                          <Show when={diag.file}>
+                            <span class="crest-subtitle">
+                              {diag.file!.split(/[/\\]/).pop()}:{diag.line ?? 1}
+                            </span>
+                          </Show>
+                        </button>
+                      )}
+                    </For>
+                  </Show>
+                </div>
+              </Show>
+
+              <Show when={forgeTab() === "output"}>
+                <div class="forge-log">
+                  <Show
+                    when={logs().length > 0}
+                    fallback={
+                      <span class="crest-subtitle">
+                        Forge output will stream here when you run Cargo.
+                      </span>
+                    }
+                  >
+                    <For each={logs()}>
+                      {(line) => (
+                        <div
+                          class={
+                            line.kind === "stderr"
+                              ? "log-stderr"
+                              : line.kind === "cmd"
+                                ? "log-cmd"
+                                : line.kind === "ok"
+                                  ? "log-done-ok"
+                                  : line.kind === "err"
+                                    ? "log-done-err"
+                                    : ""
+                          }
+                        >
+                          {line.text}
+                        </div>
+                      )}
+                    </For>
+                  </Show>
+                </div>
+              </Show>
+
+              <Show when={forgeTab() === "terminal"}>
+                <Show
+                  when={workspaceRoot()}
+                  fallback={
+                    <div class="codex-empty">
+                      Open a workspace folder to launch an interactive Forge terminal.
+                    </div>
+                  }
+                >
+                  <TerminalPanel cwd={workspaceRoot()} respawnNonce={ptyNonce()} />
+                </Show>
+              </Show>
+            </div>
+          </section>
+        </div>
       </main>
 
       {/* Bottom Status Bar */}
       <footer class="imperial-statusbar">
         <span class="status-pill">
           <ShieldCheck size={13} />
-          Tauri v2 Monolith • Edition {status().rust_edition}
+          {workspaceRoot()
+            ? `Sanctum: ${workspaceRoot()}`
+            : `Tauri v2 Monolith • Edition ${status().rust_edition}`}
         </span>
-        <span>SolidJS + CodeMirror 6 • Angeronia v0.1.0</span>
+        <span>
+          {forgeRunning() ? "⚒️ The Forge is burning..." : "SolidJS + CodeMirror 6 + xterm.js"}
+        </span>
       </footer>
     </div>
   );

@@ -87,6 +87,10 @@ body,
   z-index: 1;
 }
 
+.imperial-shell > .imperial-header {
+  z-index: 60;
+}
+
 /* Top Imperial Header */
 .imperial-header {
   display: flex;
@@ -97,7 +101,7 @@ body,
   border-bottom: 1px solid var(--gold-dim);
   box-shadow: 0 4px 24px rgba(0, 0, 0, 0.65), inset 0 -1px 0 rgba(247, 216, 124, 0.12);
   position: relative;
-  z-index: 20;
+  z-index: 60;
 }
 
 .crest-group {
@@ -252,14 +256,24 @@ body,
   transform: translateY(-50%) translateX(0);
 }
 
-.header-actions [data-tip]:last-child::after {
+.header-actions > .header-group:last-child [data-tip]:last-child::after {
   left: auto;
   right: 0;
   transform: translateY(-4px);
 }
 
-.header-actions [data-tip]:last-child:hover::after {
+.header-actions > .header-group:last-child [data-tip]:last-child:hover::after {
   transform: translateY(0);
+}
+
+.forge-bar [data-tip]::after {
+  top: auto;
+  bottom: calc(100% + 8px);
+  transform: translateX(-50%) translateY(4px);
+}
+
+.forge-bar [data-tip]:hover::after {
+  transform: translateX(-50%) translateY(0);
 }
 
 .codex-head-actions {
@@ -286,6 +300,8 @@ body,
 
 /* Left Pillar Rail */
 .pillar-rail {
+  position: relative;
+  z-index: 50;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -517,6 +533,8 @@ body,
 }
 
 .forge-bar {
+  position: relative;
+  z-index: 40;
   display: flex;
   align-items: center;
   justify-content: space-between;

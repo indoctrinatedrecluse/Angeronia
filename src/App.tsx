@@ -40,6 +40,7 @@ import {
   Wrench,
   Minus,
   Maximize2,
+  Copy,
 } from "lucide-solid";
 import angeroniaIcon from "./assets/angeronia-icon.png";
 import {
@@ -230,6 +231,7 @@ export function App() {
   // Help modals & dirty-tab close prompt
   const [helpModal, setHelpModal] = createSignal<HelpModalKind>(null);
   const [pendingCloseTab, setPendingCloseTab] = createSignal<OpenTab | null>(null);
+  const [isMaximized, setIsMaximized] = createSignal(false);
 
   const refreshSanctumLogs = async () => {
     try {
@@ -257,6 +259,16 @@ export function App() {
 
   onMount(async () => {
     let unlistenFs: UnlistenFn | undefined;
+    let unlistenResize: UnlistenFn | undefined;
+    try {
+      const win = getCurrentWindow();
+      setIsMaximized(await win.isMaximized());
+      unlistenResize = await win.onResized(async () => {
+        setIsMaximized(await win.isMaximized().catch(() => false));
+      });
+    } catch {
+      // Standalone browser preview fallback
+    }
     try {
       const res = await invoke<SanctumStatus>("sanctum_status");
       setStatus(res);
@@ -309,6 +321,7 @@ export function App() {
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("keydown", onGlobalKey);
       unlistenFs?.();
+      unlistenResize?.();
     });
   });
 
@@ -504,6 +517,41 @@ export function App() {
       }
       setNewEntryMode(null);
       setNewEntryName("");
+    } catch (err) {
+      setLogs((prev) => [...prev, { text: String(err), kind: "err" }]);
+      setForgeTab("output");
+    }
+  };
+
+  const renameCodexNode = async (node: WorkspaceNode, newName: string) => {
+    const sep = node.path.includes("\\") ? "\\" : "/";
+    const idx = node.path.lastIndexOf(sep);
+    const parent = idx >= 0 ? node.path.slice(0, idx) : "";
+    const newPath = parent ? `${parent}${sep}${newName}` : newName;
+    try {
+      await invoke("fs_rename", { oldPath: node.path, newPath });
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.path === node.path ? { ...t, path: newPath, name: newName } : t
+        )
+      );
+      if (activeTabPath() === node.path) {
+        setActiveTabPath(newPath);
+      }
+      await refreshManifestAndTree();
+    } catch (err) {
+      setLogs((prev) => [...prev, { text: String(err), kind: "err" }]);
+      setForgeTab("output");
+    }
+  };
+
+  const deleteCodexNode = async (node: WorkspaceNode) => {
+    try {
+      await invoke("fs_delete", { path: node.path });
+      if (tabs().some((t) => t.path === node.path)) {
+        forceCloseTab(node.path);
+      }
+      await refreshManifestAndTree();
     } catch (err) {
       setLogs((prev) => [...prev, { text: String(err), kind: "err" }]);
       setForgeTab("output");
@@ -972,13 +1020,30 @@ export function App() {
       </Show>
 
       {/* Top Imperial Header */}
-      <header class="imperial-header" data-tauri-drag-region>
+      <header
+        class="imperial-header"
+        data-tauri-drag-region
+        onDblClick={(e) => {
+          if ((e.target as HTMLElement).closest("button, select, input, .menu-wrapper")) {
+            return;
+          }
+          toggleMaximizeWindow();
+        }}
+      >
         <div class="crest-group" data-tauri-drag-region>
           <div class="crest-emblem">
             <img src={angeroniaIcon} alt="Angeronia Crest" class="crest-icon-img" />
           </div>
           <div>
-            <div class="crest-title">{status().app_name}</div>
+            <div class="titlebar-brand-row" data-tauri-drag-region>
+              <span class="crest-title">{status().app_name}</span>
+              <Show when={workspaceRoot()}>
+                <span class="titlebar-context">
+                  — {cargoInfo()?.packages[0] || workspaceRoot().split(/[/\\]/).pop()}
+                  {activeTab() ? ` / ${activeTab()!.name}` : ""}
+                </span>
+              </Show>
+            </div>
             <MenuBar menus={topMenus()} />
           </div>
         </div>
@@ -1140,9 +1205,9 @@ export function App() {
               type="button"
               class="win-btn"
               onClick={toggleMaximizeWindow}
-              title="Maximize / Restore"
+              title={isMaximized() ? "Restore Window" : "Maximize Window"}
             >
-              <Maximize2 size={12} />
+              {isMaximized() ? <Copy size={11} /> : <Maximize2 size={12} />}
             </button>
             <button
               type="button"
@@ -1302,6 +1367,8 @@ export function App() {
                 nodes={tree()}
                 activePath={activeTabPath()}
                 onSelectFile={handleSelectNode}
+                onRenameNode={renameCodexNode}
+                onDeleteNode={deleteCodexNode}
               />
             </Show>
           </div>

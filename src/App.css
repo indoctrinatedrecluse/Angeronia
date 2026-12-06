@@ -402,14 +402,33 @@ body,
   text-align: center;
 }
 
-.tree-item {
+.tree-item-wrap {
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 5px 8px;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 4px 6px;
   border: 1px solid transparent;
   border-radius: 6px;
+}
+
+.tree-item-wrap:hover {
+  background: rgba(107, 33, 168, 0.18);
+}
+
+.tree-item-wrap.active {
+  background: rgba(107, 33, 168, 0.32);
+  border-color: var(--gold-dim);
+}
+
+.tree-item-btn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border: none;
   background: transparent;
   color: var(--parchment-muted);
   font-size: 12.5px;
@@ -417,15 +436,46 @@ body,
   cursor: pointer;
 }
 
-.tree-item:hover {
-  background: rgba(107, 33, 168, 0.18);
-  color: var(--parchment);
+.tree-item-wrap.active .tree-item-btn,
+.tree-item-wrap:hover .tree-item-btn {
+  color: var(--gold-bright);
 }
 
-.tree-item.active {
-  background: rgba(107, 33, 168, 0.32);
-  color: var(--gold-bright);
-  border-color: var(--gold-dim);
+.tree-row-actions {
+  display: none;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.tree-item-wrap:hover .tree-row-actions {
+  display: inline-flex;
+}
+
+.tree-rename-form {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+}
+
+.danger-txt {
+  color: var(--danger) !important;
+}
+
+.titlebar-brand-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.titlebar-context {
+  font-size: 11px;
+  color: var(--parchment-muted);
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .tree-label {

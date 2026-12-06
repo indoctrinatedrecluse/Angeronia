@@ -193,7 +193,8 @@ pub fn builtin_extensions() -> Vec<ExtensionManifest> {
             name: "Dioxus UI".to_string(),
             version: "0.6.0".to_string(),
             category: ExtensionCategory::Frontend,
-            description: "Cross-platform RSX UI framework for desktop, web, and mobile.".to_string(),
+            description: "Cross-platform RSX UI framework for desktop, web, and mobile."
+                .to_string(),
             enabled: false,
             builtin: true,
             keybindings: vec!["Ctrl+Shift+W".to_string()],
@@ -288,7 +289,9 @@ pub fn builtin_extensions() -> Vec<ExtensionManifest> {
                 version_args: vec!["--version".to_string()],
                 rustup_target: None,
                 crate_name: None,
-                specific_url: Some("https://bevyengine.org/learn/quick-start/getting-started/setup/".to_string()),
+                specific_url: Some(
+                    "https://bevyengine.org/learn/quick-start/getting-started/setup/".to_string(),
+                ),
                 generic_url: "https://rustup.rs/".to_string(),
             }],
         },
@@ -394,7 +397,14 @@ fn scan_requirement(
                     .output()
                     .ok()
                     .filter(|o| o.status.success())
-                    .map(|o| String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or("").trim().to_string())
+                    .map(|o| {
+                        String::from_utf8_lossy(&o.stdout)
+                            .lines()
+                            .next()
+                            .unwrap_or("")
+                            .trim()
+                            .to_string()
+                    })
             } else {
                 None
             };
@@ -569,8 +579,16 @@ mod tests {
             }
         }
         let conflicts = detect_conflicts(&exts, &[]);
-        assert!(conflicts.iter().any(|c| c.kind == ConflictKind::Keybinding && c.resource == "Ctrl+Shift+W"));
-        assert!(conflicts.iter().any(|c| c.kind == ConflictKind::SnippetHook && c.resource == "wasm-preview"));
+        assert!(
+            conflicts
+                .iter()
+                .any(|c| c.kind == ConflictKind::Keybinding && c.resource == "Ctrl+Shift+W")
+        );
+        assert!(
+            conflicts
+                .iter()
+                .any(|c| c.kind == ConflictKind::SnippetHook && c.resource == "wasm-preview")
+        );
 
         let kb_id = conflicts[0].id.clone();
         let resolved = detect_conflicts(

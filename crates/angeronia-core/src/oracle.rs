@@ -80,10 +80,7 @@ pub fn extract_snippets(source: &str) -> Result<Vec<OracleSnippet>, String> {
             .unwrap_or("anonymous")
             .to_string();
 
-        let code = child
-            .utf8_text(bytes)
-            .unwrap_or_default()
-            .to_string();
+        let code = child.utf8_text(bytes).unwrap_or_default().to_string();
 
         let has_params = child
             .child_by_field_name("parameters")
@@ -451,7 +448,10 @@ fn build_harness_source(full_source: &str, target: &OracleSnippet) -> String {
 /// preserving helper functions and types defined both above and below `main`.
 fn strip_top_level_main(source: &str) -> String {
     let mut parser = Parser::new();
-    if parser.set_language(&tree_sitter_rust::LANGUAGE.into()).is_err() {
+    if parser
+        .set_language(&tree_sitter_rust::LANGUAGE.into())
+        .is_err()
+    {
         return source.to_string();
     }
     let Some(tree) = parser.parse(source, None) else {
@@ -508,7 +508,12 @@ async fn execute_with_timeout(
     };
 
     let pid = child.id();
-    match tokio::time::timeout(Duration::from_secs(ORACLE_TIMEOUT_SECS), child.wait_with_output()).await {
+    match tokio::time::timeout(
+        Duration::from_secs(ORACLE_TIMEOUT_SECS),
+        child.wait_with_output(),
+    )
+    .await
+    {
         Ok(Ok(output)) => {
             let stdout = truncate_bounded(
                 &String::from_utf8_lossy(&output.stdout),

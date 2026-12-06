@@ -19,7 +19,10 @@ pub fn read_workspace_tree(root: &Path) -> Result<Vec<WorkspaceNode>, String> {
         return Err(format!("Workspace path does not exist: {}", root.display()));
     }
     if !root.is_dir() {
-        return Err(format!("Workspace path is not a directory: {}", root.display()));
+        return Err(format!(
+            "Workspace path is not a directory: {}",
+            root.display()
+        ));
     }
     read_dir_recursive(root, 0, 8)
 }
@@ -74,8 +77,8 @@ const MAX_EDITOR_FILE_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Reads a UTF-8 text file from disk with size and binary-file guards.
 pub fn read_file_content(path: &Path) -> Result<String, String> {
-    let meta = fs::metadata(path)
-        .map_err(|e| format!("Failed to inspect {}: {e}", path.display()))?;
+    let meta =
+        fs::metadata(path).map_err(|e| format!("Failed to inspect {}: {e}", path.display()))?;
     if meta.len() > MAX_EDITOR_FILE_BYTES {
         return Err(format!(
             "File {} is too large ({} bytes; limit is 4 MB).",

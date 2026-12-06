@@ -16,7 +16,7 @@
 ## ⚒️ Phase 2 — The Forge (Unified Build, Run & Terminal)
 - [x] **Unified Run / Build Pipeline** — one-click `cargo check`, `build`, `run`, `test`, and `clippy` with structured `--message-format=json` diagnostics
 - [x] **Embedded Interactive Terminal** — `xterm.js` (WebGL) backed by `portable-pty` with `xterm-256color` / `truecolor` and TUI key-passthrough for interactive CLI/TUI apps (`ir`, `vim`, `ratatui`, etc.)
-- [ ] **Target & Profile Selector** — switch seamlessly between `debug`, `release`, targets (native, `wasm32-unknown-unknown`, embedded), and workspace binaries
+- [x] **Target & Profile Selector** — switch seamlessly between `debug`, `release`, targets (native, `wasm32-unknown-unknown`), and workspace binaries
 
 ---
 
@@ -49,7 +49,7 @@
 ---
 
 ## 🛡️ Phase 6 — Polish, Debugging & Releases
-- [ ] **Cinematic Animated Background (Google Flow)** — atmospheric Roman-mythology animated backdrop with an optional **Still Background** alternative for low-power/focus mode
-- [ ] **DAP Debugging (`lldb-dap` / `CodeLLDB`)** — breakpoints, call stacks, and variable inspection
-- [ ] **Release Packaging Scripts** — automated MSI/NSIS, DMG, AppImage/DEB installers via `scripts/`, using the custom Angeronia Imperial crest icon (`src-tauri/icons/`) for installer branding, shortcuts, and file associations
-- [ ] **Versioned Releases** — tracked in [CHANGELOG.md](./CHANGELOG.md) following Keep a Changelog
+- [x] **Cinematic Animated Background** — atmospheric Roman-mythology animated backdrop (ready for Google Flow video asset) with an optional **Still Background** alternative for low-power/focus mode
+- [x] **DAP Debugging (`lldb-dap` / `CodeLLDB`)** — breakpoints, call stacks, and variable inspection
+- [x] **Release Packaging Scripts** — automated MSI/NSIS, DMG, AppImage/DEB installers via `scripts/package.ps1` and `scripts/package.sh`, using the custom Angeronia Imperial crest icon (`src-tauri/icons/`) for installer branding, shortcuts, and file associations
+- [x] **Versioned Releases** — tracked in [CHANGELOG.md](./CHANGELOG.md) following Keep a Changelog

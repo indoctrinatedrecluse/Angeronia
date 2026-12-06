@@ -1,3 +1,4 @@
+pub mod dap;
 pub mod forge;
 pub mod forum;
 pub mod fs;

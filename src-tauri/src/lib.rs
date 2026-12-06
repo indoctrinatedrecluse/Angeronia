@@ -1,3 +1,6 @@
+use angeronia_core::dap::{
+    BreakpointSpec, DapEvent, DapManager, DapStatus, StackFrameItem, VariableItem,
+};
 use angeronia_core::forge::{
     CargoAction, CargoWorkspaceInfo, ForgeEvent, inspect_cargo_workspace, run_cargo_action,
     stop_cargo_process,
@@ -10,10 +13,10 @@ use angeronia_core::fs::{
     WorkspaceNode, read_file_content, read_workspace_tree, write_file_content,
 };
 use angeronia_core::logging::{BoundedLogEntry, clear_logs, install_panic_hook, recent_logs};
-use angeronia_core::lsp::{
-    LspCompletionItem, LspEvent, LspLocation, LspManager, LspStatus,
+use angeronia_core::lsp::{LspCompletionItem, LspEvent, LspLocation, LspManager, LspStatus};
+use angeronia_core::oracle::{
+    OracleRunResult, OracleSnippet, extract_snippets, run_oracle_snippet,
 };
-use angeronia_core::oracle::{OracleRunResult, OracleSnippet, extract_snippets, run_oracle_snippet};
 use angeronia_core::pantheon::{
     ConflictResolution, PantheonStateReport, evaluate_pantheon, load_all_extensions,
 };
@@ -30,6 +33,7 @@ struct AppState {
     active_cargo_pid: Arc<Mutex<Option<u32>>>,
     pty: PtyManager,
     lsp: LspManager,
+    dap: DapManager,
 }
 
 #[tauri::command]
@@ -76,6 +80,7 @@ async fn run_forge(
     action: CargoAction,
     release: bool,
     bin: Option<String>,
+    target: Option<String>,
     on_event: Channel<ForgeEvent>,
 ) -> Result<(), String> {
     let pid_ref = Arc::clone(&state.active_cargo_pid);
@@ -84,6 +89,7 @@ async fn run_forge(
         action,
         release,
         bin,
+        target,
         pid_ref,
         move |event| {
             let _ = on_event.send(event);
@@ -105,9 +111,11 @@ fn pty_spawn(
     rows: u16,
     on_data: Channel<Vec<u8>>,
 ) -> Result<(), String> {
-    state.pty.spawn(&PathBuf::from(cwd), cols, rows, move |bytes| {
-        let _ = on_data.send(bytes);
-    })
+    state
+        .pty
+        .spawn(&PathBuf::from(cwd), cols, rows, move |bytes| {
+            let _ = on_data.send(bytes);
+        })
 }
 
 #[tauri::command]
@@ -210,7 +218,10 @@ async fn lsp_did_open(
     text: String,
     version: i32,
 ) -> Result<(), String> {
-    state.lsp.did_open(&PathBuf::from(path), &text, version).await
+    state
+        .lsp
+        .did_open(&PathBuf::from(path), &text, version)
+        .await
 }
 
 #[tauri::command]
@@ -220,7 +231,10 @@ async fn lsp_did_change(
     text: String,
     version: i32,
 ) -> Result<(), String> {
-    state.lsp.did_change(&PathBuf::from(path), &text, version).await
+    state
+        .lsp
+        .did_change(&PathBuf::from(path), &text, version)
+        .await
 }
 
 #[tauri::command]
@@ -285,6 +299,76 @@ async fn pantheon_evaluate(
     .map_err(|e| format!("Pantheon evaluation failed: {e}"))
 }
 
+// --- The Tribunal (DAP Debugger) ---
+
+#[tauri::command]
+async fn dap_probe() -> DapStatus {
+    DapManager::probe_adapter().await
+}
+
+#[tauri::command]
+async fn dap_launch(
+    state: State<'_, AppState>,
+    program: String,
+    cwd: String,
+    breakpoints: Vec<BreakpointSpec>,
+    on_event: Channel<DapEvent>,
+) -> Result<DapStatus, String> {
+    state
+        .dap
+        .launch(
+            &PathBuf::from(program),
+            &PathBuf::from(cwd),
+            &breakpoints,
+            move |ev| {
+                let _ = on_event.send(ev);
+            },
+        )
+        .await
+}
+
+#[tauri::command]
+async fn dap_continue(state: State<'_, AppState>, thread_id: u64) -> Result<(), String> {
+    state.dap.continue_exec(thread_id).await
+}
+
+#[tauri::command]
+async fn dap_step_over(state: State<'_, AppState>, thread_id: u64) -> Result<(), String> {
+    state.dap.step_over(thread_id).await
+}
+
+#[tauri::command]
+async fn dap_step_into(state: State<'_, AppState>, thread_id: u64) -> Result<(), String> {
+    state.dap.step_into(thread_id).await
+}
+
+#[tauri::command]
+async fn dap_step_out(state: State<'_, AppState>, thread_id: u64) -> Result<(), String> {
+    state.dap.step_out(thread_id).await
+}
+
+#[tauri::command]
+async fn dap_stack_trace(
+    state: State<'_, AppState>,
+    thread_id: u64,
+) -> Result<Vec<StackFrameItem>, String> {
+    state.dap.stack_trace(thread_id).await
+}
+
+#[tauri::command]
+async fn dap_variables(
+    state: State<'_, AppState>,
+    frame_id: u64,
+) -> Result<Vec<VariableItem>, String> {
+    state.dap.variables_for_frame(frame_id).await
+}
+
+#[tauri::command]
+async fn dap_stop(state: State<'_, AppState>) -> Result<(), String> {
+    state.dap.stop().await;
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     install_panic_hook();
@@ -293,6 +377,7 @@ pub fn run() {
         active_cargo_pid: Arc::new(Mutex::new(None)),
         pty: PtyManager::new(),
         lsp: LspManager::new(),
+        dap: DapManager::new(),
     };
 
     tauri::Builder::default()
@@ -328,7 +413,16 @@ pub fn run() {
             lsp_hover,
             lsp_completion,
             lsp_goto_definition,
-            pantheon_evaluate
+            pantheon_evaluate,
+            dap_probe,
+            dap_launch,
+            dap_continue,
+            dap_step_over,
+            dap_step_into,
+            dap_step_out,
+            dap_stack_trace,
+            dap_variables,
+            dap_stop
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

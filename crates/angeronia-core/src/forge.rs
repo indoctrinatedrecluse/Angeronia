@@ -112,6 +112,7 @@ pub async fn run_cargo_action<F>(
     action: CargoAction,
     release: bool,
     bin: Option<String>,
+    target: Option<String>,
     active_pid: Arc<Mutex<Option<u32>>>,
     on_event: F,
 ) -> Result<(), String>
@@ -131,6 +132,13 @@ where
     }
     if release {
         args.push("--release".to_string());
+    }
+    if let Some(ref tgt) = target
+        && !tgt.is_empty()
+        && tgt != "native"
+    {
+        args.push("--target".to_string());
+        args.push(tgt.clone());
     }
     if let Some(ref b) = bin
         && !b.is_empty()
@@ -253,14 +261,11 @@ fn parse_cargo_json_line(line: &str, root: &Path) -> Option<ForgeEvent> {
         .and_then(|r| r.as_str())
         .map(|s| s.to_string());
 
-    let primary_span = msg
-        .get("spans")
-        .and_then(|s| s.as_array())
-        .and_then(|arr| {
-            arr.iter()
-                .find(|sp| sp.get("is_primary").and_then(|v| v.as_bool()) == Some(true))
-                .or_else(|| arr.first())
-        });
+    let primary_span = msg.get("spans").and_then(|s| s.as_array()).and_then(|arr| {
+        arr.iter()
+            .find(|sp| sp.get("is_primary").and_then(|v| v.as_bool()) == Some(true))
+            .or_else(|| arr.first())
+    });
 
     let file = primary_span
         .and_then(|sp| sp.get("file_name"))

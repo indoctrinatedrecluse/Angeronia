@@ -20,6 +20,8 @@ import {
   ShieldAlert,
   Cpu,
   Puzzle,
+  Bug,
+  Film,
 } from "lucide-solid";
 import angeroniaIcon from "./assets/angeronia-icon.png";
 import { CodeEditor, JumpTarget, OracleInlinePreview } from "./components/CodeEditor";
@@ -33,6 +35,7 @@ import {
 import { ForumPanel } from "./components/ForumPanel";
 import { BoundedLogEntry, LogsPanel } from "./components/LogsPanel";
 import { PantheonPanel, PantheonStateReport } from "./components/PantheonPanel";
+import { DebugPanel } from "./components/DebugPanel";
 import "./App.css";
 
 interface SanctumStatus {
@@ -105,7 +108,7 @@ type ForgeEvent =
   | { kind: "finished"; success: boolean; code: number; duration_ms: number };
 
 type ForgeTab = "terminal" | "diagnostics" | "output";
-type RightPillar = "oracle" | "forum" | "pantheon" | "logs";
+type RightPillar = "oracle" | "forum" | "pantheon" | "tribunal" | "logs";
 
 export function App() {
   const [status, setStatus] = createSignal<SanctumStatus>({
@@ -119,7 +122,9 @@ export function App() {
   const [tree, setTree] = createSignal<WorkspaceNode[]>([]);
   const [cargoInfo, setCargoInfo] = createSignal<CargoWorkspaceInfo | null>(null);
   const [selectedBin, setSelectedBin] = createSignal<string>("");
+  const [targetTriple, setTargetTriple] = createSignal<string>("native");
   const [releaseMode, setReleaseMode] = createSignal(false);
+  const [cinematicBg, setCinematicBg] = createSignal(true);
 
   const [tabs, setTabs] = createSignal<OpenTab[]>([]);
   const [activeTabPath, setActiveTabPath] = createSignal<string | null>(null);
@@ -519,6 +524,7 @@ export function App() {
         action,
         release: releaseMode(),
         bin: selectedBin() || null,
+        target: targetTriple() === "native" ? null : targetTriple(),
         onEvent: channel,
       });
     } catch (err) {
@@ -547,7 +553,10 @@ export function App() {
   };
 
   return (
-    <div class="imperial-shell">
+    <div class={`imperial-shell ${cinematicBg() ? "cinematic-bg" : "still-bg"}`}>
+      <Show when={cinematicBg()}>
+        <div class="imperial-aurora-layer" aria-hidden="true" />
+      </Show>
       {/* Top Imperial Header */}
       <header class="imperial-header">
         <div class="crest-group">
@@ -593,12 +602,31 @@ export function App() {
             </select>
           </Show>
 
+          <select
+            class="imperial-select"
+            value={targetTriple()}
+            onChange={(e) => setTargetTriple(e.currentTarget.value)}
+            data-tip="Target architecture for Cargo build/check"
+          >
+            <option value="native">native</option>
+            <option value="wasm32-unknown-unknown">wasm32</option>
+          </select>
+
           <button
             class={`imperial-btn ${releaseMode() ? "active-toggle" : ""}`}
             onClick={() => setReleaseMode((r) => !r)}
             data-tip="Toggle Debug vs --release optimization profile"
           >
             {releaseMode() ? "Release" : "Debug"}
+          </button>
+
+          <button
+            class={`imperial-btn ${cinematicBg() ? "active-toggle" : ""}`}
+            onClick={() => setCinematicBg((v) => !v)}
+            data-tip="Backdrop Mode — Switch between Cinematic Animated Aura and Still Focus Background"
+          >
+            <Film size={13} />
+            {cinematicBg() ? "Cinematic" : "Still"}
           </button>
 
           <button
@@ -691,6 +719,13 @@ export function App() {
             data-tip="The Pantheon — Extension Manager, Conflict Resolver & Toolchain Scanner"
           >
             <Puzzle size={20} />
+          </button>
+          <button
+            class={`pillar-tab ${rightPillar() === "tribunal" ? "active" : ""}`}
+            onClick={() => setRightPillar("tribunal")}
+            data-tip="The Tribunal — DAP Debugger (lldb-dap / CodeLLDB)"
+          >
+            <Bug size={20} />
           </button>
           <button
             class={`pillar-tab ${rightPillar() === "logs" ? "active" : ""}`}
@@ -997,7 +1032,9 @@ export function App() {
                   ? "📦 The Forum — Crates"
                   : rightPillar() === "pantheon"
                     ? "🧩 The Pantheon — Extensions"
-                    : "🛡️ Sanctum Logs"}
+                    : rightPillar() === "tribunal"
+                      ? "🐞 The Tribunal — Debugger"
+                      : "🛡️ Sanctum Logs"}
             </span>
           </div>
 
@@ -1028,6 +1065,18 @@ export function App() {
                   setPantheonMissing(
                     rep.requirements.filter((r) => !r.installed).length
                   );
+                }}
+              />
+            </Show>
+
+            <Show when={rightPillar() === "tribunal"}>
+              <DebugPanel
+                workspaceRoot={workspaceRoot()}
+                activeFilePath={activeTabPath()}
+                defaultBinaryName={selectedBin() || cargoInfo()?.binaries[0] || ""}
+                onJumpToLocation={(path, line) => {
+                  const parts = path.split(/[/\\]/);
+                  openFileInTab(path, parts[parts.length - 1] || path, { line });
                 }}
               />
             </Show>

@@ -207,10 +207,7 @@ pub async fn search_crates(
 }
 
 /// Fetches detailed versions and feature flags for a crate from the primary enabled source.
-pub async fn get_crate_detail(
-    name: &str,
-    sources: &[CrateSource],
-) -> Result<CrateDetail, String> {
+pub async fn get_crate_detail(name: &str, sources: &[CrateSource]) -> Result<CrateDetail, String> {
     validate_crate_name(name)?;
     let src = sources
         .iter()
@@ -227,7 +224,10 @@ pub async fn get_crate_detail(
         .map_err(|e| format!("Failed to fetch crate details: {e}"))?;
 
     if !resp.status().is_success() {
-        return Err(format!("Registry returned HTTP {} for '{name}'", resp.status()));
+        return Err(format!(
+            "Registry returned HTTP {} for '{name}'",
+            resp.status()
+        ));
     }
 
     let body: serde_json::Value = resp
@@ -309,8 +309,8 @@ pub fn list_installed_crates(root: &Path) -> Result<Vec<InstalledCrate>, String>
     if !manifest.exists() {
         return Ok(Vec::new());
     }
-    let raw = fs::read_to_string(&manifest)
-        .map_err(|e| format!("Failed to read Cargo.toml: {e}"))?;
+    let raw =
+        fs::read_to_string(&manifest).map_err(|e| format!("Failed to read Cargo.toml: {e}"))?;
     let doc: DocumentMut = raw
         .parse()
         .map_err(|e| format!("Failed to parse Cargo.toml: {e}"))?;
@@ -381,13 +381,17 @@ pub fn install_crate_in_manifest(
         return Err("No Cargo.toml found in workspace root.".to_string());
     }
 
-    let raw = fs::read_to_string(&manifest)
-        .map_err(|e| format!("Failed to read Cargo.toml: {e}"))?;
+    let raw =
+        fs::read_to_string(&manifest).map_err(|e| format!("Failed to read Cargo.toml: {e}"))?;
     let mut doc: DocumentMut = raw
         .parse()
         .map_err(|e| format!("Failed to parse Cargo.toml: {e}"))?;
 
-    let section = if dev { "dev-dependencies" } else { "dependencies" };
+    let section = if dev {
+        "dev-dependencies"
+    } else {
+        "dependencies"
+    };
     if doc.get(section).is_none() {
         doc[section] = Item::Table(toml_edit::Table::new());
     }
@@ -410,7 +414,11 @@ pub fn install_crate_in_manifest(
 
     fs::write(&manifest, doc.to_string())
         .map_err(|e| format!("Failed to write Cargo.toml: {e}"))?;
-    log_event("INFO", "forum", &format!("Installed {name} = \"{ver}\" into {section}"));
+    log_event(
+        "INFO",
+        "forum",
+        &format!("Installed {name} = \"{ver}\" into {section}"),
+    );
     Ok(())
 }
 
@@ -418,13 +426,17 @@ pub fn install_crate_in_manifest(
 pub fn remove_crate_from_manifest(root: &Path, name: &str, dev: bool) -> Result<(), String> {
     validate_crate_name(name)?;
     let manifest = root.join("Cargo.toml");
-    let raw = fs::read_to_string(&manifest)
-        .map_err(|e| format!("Failed to read Cargo.toml: {e}"))?;
+    let raw =
+        fs::read_to_string(&manifest).map_err(|e| format!("Failed to read Cargo.toml: {e}"))?;
     let mut doc: DocumentMut = raw
         .parse()
         .map_err(|e| format!("Failed to parse Cargo.toml: {e}"))?;
 
-    let section = if dev { "dev-dependencies" } else { "dependencies" };
+    let section = if dev {
+        "dev-dependencies"
+    } else {
+        "dependencies"
+    };
     if let Some(tbl) = doc.get_mut(section).and_then(|s| s.as_table_mut()) {
         tbl.remove(name);
     }

@@ -29,4 +29,21 @@ export default defineConfig(() => ({
       ignored: ["**/src-tauri/**"],
     },
   },
+  build: {
+    rolldownOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes("@codemirror") || id.includes("@lezer")) {
+            return "vendor-codemirror";
+          }
+          if (id.includes("@xterm")) {
+            return "vendor-xterm";
+          }
+          if (id.includes("lucide-solid")) {
+            return "vendor-icons";
+          }
+        },
+      },
+    },
+  },
 }));

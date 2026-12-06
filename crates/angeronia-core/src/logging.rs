@@ -82,8 +82,19 @@ fn append_bounded_file(
 
     if needs_rotate {
         if let Ok(mut file) = fs::File::create(path) {
-            for e in all_entries.iter().rev().take(50).collect::<Vec<_>>().into_iter().rev() {
-                let _ = writeln!(file, "[{}] [{}] [{}] {}", e.timestamp_secs, e.level, e.module, e.message);
+            for e in all_entries
+                .iter()
+                .rev()
+                .take(50)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+            {
+                let _ = writeln!(
+                    file,
+                    "[{}] [{}] [{}] {}",
+                    e.timestamp_secs, e.level, e.module, e.message
+                );
             }
         }
         return;

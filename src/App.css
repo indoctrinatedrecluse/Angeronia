@@ -49,6 +49,7 @@ body,
 }
 
 .imperial-shell {
+  position: relative;
   display: grid;
   grid-template-rows: 60px 1fr 28px;
   height: 100vh;
@@ -56,6 +57,34 @@ body,
     radial-gradient(circle at 10% 0%, rgba(126, 34, 206, 0.28), transparent 45%),
     radial-gradient(circle at 90% 100%, rgba(159, 18, 57, 0.24), transparent 45%),
     var(--obsidian);
+}
+
+.imperial-aurora-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background:
+    radial-gradient(60% 45% at 20% 15%, rgba(147, 51, 234, 0.14), transparent 65%),
+    radial-gradient(55% 45% at 80% 80%, rgba(229, 184, 75, 0.1), transparent 65%),
+    radial-gradient(45% 40% at 50% 50%, rgba(159, 18, 57, 0.08), transparent 70%);
+  animation: imperialPulse 14s ease-in-out infinite alternate;
+}
+
+@keyframes imperialPulse {
+  0% {
+    opacity: 0.65;
+    transform: scale(1) translate(0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1.06) translate(-1.5%, 1.5%);
+  }
+}
+
+.imperial-shell > *:not(.imperial-aurora-layer) {
+  position: relative;
+  z-index: 1;
 }
 
 /* Top Imperial Header */

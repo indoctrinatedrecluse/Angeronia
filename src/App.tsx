@@ -202,6 +202,15 @@ export function App() {
     return [...cargoDiagnostics(), ...lspAll];
   };
 
+  const activeFileDiagnostics = () => {
+    const current = activeTabPath();
+    if (!current) return [];
+    const normCurrent = current.replace(/\\/g, "/").toLowerCase();
+    return combinedDiagnostics().filter(
+      (d) => d.file && d.file.replace(/\\/g, "/").toLowerCase() === normCurrent
+    );
+  };
+
   const startLspForWorkspace = async (root: string) => {
     const channel = new Channel<LspEvent>();
     channel.onmessage = (ev) => {
@@ -330,6 +339,7 @@ export function App() {
     }
   };
 
+  let lspChangeTimer: number | undefined;
   const updateActiveContent = (next: string) => {
     const current = activeTabPath();
     if (!current) return;
@@ -342,9 +352,16 @@ export function App() {
       })
     );
     if (lspStatus().running && current.endsWith(".rs")) {
-      invoke("lsp_did_change", { path: current, text: next, version: nextVer }).catch(
-        () => {}
-      );
+      window.clearTimeout(lspChangeTimer);
+      const pathCopy = current;
+      const verCopy = nextVer;
+      lspChangeTimer = window.setTimeout(() => {
+        invoke("lsp_did_change", {
+          path: pathCopy,
+          text: next,
+          version: verCopy,
+        }).catch(() => {});
+      }, 140);
     }
   };
 
@@ -382,21 +399,29 @@ export function App() {
   const saveActiveTab = async () => {
     const tab = activeTab();
     if (!tab) return;
-    await invoke("save_file", { path: tab.path, content: tab.content });
-    setTabs((prev) =>
-      prev.map((t) =>
-        t.path === tab.path ? { ...t, savedContent: tab.content } : t
-      )
-    );
-    if (lspStatus().running && tab.path.endsWith(".rs")) {
-      invoke("lsp_did_save", { path: tab.path, text: tab.content }).catch(() => {});
-    }
-    if (oracleAutoRun() && tab.path.endsWith(".rs")) {
-      const first =
-        oracleSnippets().find((s) => s.kind === "main") ?? oracleSnippets()[0];
-      if (first) {
-        runOracleSnippet(first);
+    try {
+      await invoke("save_file", { path: tab.path, content: tab.content });
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.path === tab.path ? { ...t, savedContent: tab.content } : t
+        )
+      );
+      if (lspStatus().running && tab.path.endsWith(".rs")) {
+        invoke("lsp_did_save", { path: tab.path, text: tab.content }).catch(() => {});
       }
+      if (oracleAutoRun() && tab.path.endsWith(".rs")) {
+        const first =
+          oracleSnippets().find((s) => s.kind === "main") ?? oracleSnippets()[0];
+        if (first) {
+          runOracleSnippet(first);
+        }
+      }
+    } catch (err) {
+      setLogs((prev) => [
+        ...prev,
+        { text: `Failed to save ${tab.name}: ${err}`, kind: "err" },
+      ]);
+      setForgeTab("output");
     }
   };
 
@@ -668,7 +693,19 @@ export function App() {
         <aside class="sanctum-sidebar">
           <div class="panel-heading">
             <span>Codex</span>
-            <span>{cargoInfo()?.packages[0] ?? "No Project"}</span>
+            <div class="codex-head-actions">
+              <span>{cargoInfo()?.packages[0] ?? "No Project"}</span>
+              <Show when={workspaceRoot()}>
+                <button
+                  type="button"
+                  class="tab-close"
+                  onClick={refreshManifestAndTree}
+                  title="Refresh Codex file tree"
+                >
+                  <RotateCw size={12} />
+                </button>
+              </Show>
+            </div>
           </div>
           <div class="codex-scroll">
             <Show
@@ -746,6 +783,7 @@ export function App() {
                   filePath={tab().path}
                   value={tab().content}
                   lspActive={lspStatus().running}
+                  diagnostics={activeFileDiagnostics()}
                   jumpTo={jumpTarget()}
                   onChange={updateActiveContent}
                   onSave={saveActiveTab}

@@ -311,22 +311,11 @@ fn build_harness_source(full_source: &str, target: &OracleSnippet) -> String {
     }
 
     if !target.has_params && !target.is_async {
-        if full_source.contains("fn main(") {
-            // Strip existing fn main so we can invoke the targeted function cleanly
-            let mut stripped = full_source.to_string();
-            if let Some(idx) = stripped.find("fn main(") {
-                stripped.truncate(idx);
-            }
-            format!(
-                "{stripped}\nfn main() {{\n    let _oracle_res = {}();\n    println!(\"{{_oracle_res:?}}\");\n}}\n",
-                target.name
-            )
-        } else {
-            format!(
-                "{full_source}\nfn main() {{\n    let _oracle_res = {}();\n    println!(\"{{_oracle_res:?}}\");\n}}\n",
-                target.name
-            )
-        }
+        let base = strip_top_level_main(full_source);
+        format!(
+            "{base}\nfn main() {{\n    let _oracle_res = {}();\n    println!(\"{{_oracle_res:?}}\");\n}}\n",
+            target.name
+        )
     } else {
         // Function requires arguments or async runtime; compile-check with empty main
         if full_source.contains("fn main(") {
@@ -337,6 +326,42 @@ fn build_harness_source(full_source: &str, target: &OracleSnippet) -> String {
                 target.name
             )
         }
+    }
+}
+
+/// Removes any top-level `fn main(...) { ... }` using `tree-sitter-rust` byte ranges,
+/// preserving helper functions and types defined both above and below `main`.
+fn strip_top_level_main(source: &str) -> String {
+    let mut parser = Parser::new();
+    if parser.set_language(&tree_sitter_rust::LANGUAGE.into()).is_err() {
+        return source.to_string();
+    }
+    let Some(tree) = parser.parse(source, None) else {
+        return source.to_string();
+    };
+
+    let root = tree.root_node();
+    let bytes = source.as_bytes();
+    let mut cursor = root.walk();
+    let mut main_range: Option<(usize, usize)> = None;
+
+    for child in root.children(&mut cursor) {
+        if child.kind() == "function_item"
+            && let Some(name_node) = child.child_by_field_name("name")
+            && name_node.utf8_text(bytes).ok() == Some("main")
+        {
+            main_range = Some((child.start_byte(), child.end_byte()));
+            break;
+        }
+    }
+
+    if let Some((start, end)) = main_range {
+        let mut out = String::with_capacity(source.len());
+        out.push_str(&source[..start]);
+        out.push_str(&source[end..]);
+        out
+    } else {
+        source.to_string()
     }
 }
 
@@ -484,5 +509,16 @@ fn main() { println!("{}", helper()); }
         assert_eq!(snippets[0].kind, OracleSnippetKind::Function);
         assert_eq!(snippets[1].kind, OracleSnippetKind::Test);
         assert_eq!(snippets[2].kind, OracleSnippetKind::Main);
+    }
+
+    #[test]
+    fn strip_top_level_main_preserves_functions_below_main() {
+        let src = r#"
+fn main() { println!("hi"); }
+fn below_main() -> i32 { 7 }
+"#;
+        let stripped = strip_top_level_main(src);
+        assert!(!stripped.contains("println!(\"hi\")"));
+        assert!(stripped.contains("fn below_main() -> i32 { 7 }"));
     }
 }

@@ -458,12 +458,31 @@ impl LspManager {
             "method": method,
             "params": params
         });
-        write_lsp_message(&stdin, &payload).await?;
+        if let Err(e) = write_lsp_message(&stdin, &payload).await {
+            self.remove_pending(id).await;
+            return Err(e);
+        }
 
         match tokio::time::timeout(Duration::from_secs(LSP_TIMEOUT_SECS), rx).await {
             Ok(Ok(val)) => Ok(val),
-            Ok(Err(_)) => Err("LSP response channel closed".to_string()),
-            Err(_) => Err(format!("LSP request '{method}' timed out")),
+            Ok(Err(_)) => {
+                self.remove_pending(id).await;
+                Err("LSP response channel closed".to_string())
+            }
+            Err(_) => {
+                self.remove_pending(id).await;
+                Err(format!("LSP request '{method}' timed out"))
+            }
+        }
+    }
+
+    async fn remove_pending(&self, id: u64) {
+        let pending_arc = {
+            let guard = self.inner.lock().await;
+            guard.as_ref().map(|a| Arc::clone(&a.pending))
+        };
+        if let Some(pending) = pending_arc {
+            pending.lock().await.remove(&id);
         }
     }
 
@@ -569,17 +588,60 @@ fn path_to_uri(path: &Path) -> String {
 }
 
 fn uri_to_path(uri: &str) -> String {
-    let stripped = uri.strip_prefix("file:///").or_else(|| uri.strip_prefix("file://")).unwrap_or(uri);
+    let stripped = uri
+        .strip_prefix("file:///")
+        .or_else(|| uri.strip_prefix("file://"))
+        .unwrap_or(uri);
+    let decoded = percent_decode(stripped);
     #[cfg(windows)]
     {
-        PathBuf::from(stripped.replace('/', "\\"))
+        PathBuf::from(decoded.replace('/', "\\"))
             .to_string_lossy()
             .to_string()
     }
     #[cfg(not(windows))]
     {
-        PathBuf::from(format!("/{stripped}"))
+        PathBuf::from(format!("/{decoded}"))
             .to_string_lossy()
             .to_string()
+    }
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_percent_encoded_file_uri() {
+        let decoded = percent_decode("d%3A/Projects/My%20App/src/main.rs");
+        assert_eq!(decoded, "d:/Projects/My App/src/main.rs");
     }
 }

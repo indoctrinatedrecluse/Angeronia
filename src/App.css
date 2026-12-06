@@ -223,6 +223,22 @@ body,
   transform: translateY(-50%) translateX(0);
 }
 
+.header-actions [data-tip]:last-child::after {
+  left: auto;
+  right: 0;
+  transform: translateY(-4px);
+}
+
+.header-actions [data-tip]:last-child:hover::after {
+  transform: translateY(0);
+}
+
+.codex-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 /* Main Workspace */
 .sanctum-body {
   display: grid;

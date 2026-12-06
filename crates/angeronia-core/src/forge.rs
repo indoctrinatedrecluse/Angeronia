@@ -92,7 +92,7 @@ pub fn inspect_cargo_workspace(root: &Path) -> Result<CargoWorkspaceInfo, String
     for pkg in &metadata.packages {
         packages.push(pkg.name.to_string());
         for target in &pkg.targets {
-            if target.kind.iter().any(|k| *k == cargo_metadata::TargetKind::Bin) {
+            if target.kind.contains(&cargo_metadata::TargetKind::Bin) {
                 binaries.push(target.name.clone());
             }
         }

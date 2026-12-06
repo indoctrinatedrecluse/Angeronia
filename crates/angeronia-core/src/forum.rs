@@ -258,12 +258,12 @@ pub async fn get_crate_detail(
     let mut features = HashMap::new();
 
     if let Some(vers) = body.get("versions").and_then(|v| v.as_array()) {
-        for (idx, v) in vers.iter().enumerate() {
+        for v in vers {
             if v.get("yanked").and_then(|y| y.as_bool()) == Some(true) {
                 continue;
             }
             if let Some(num) = v.get("num").and_then(|n| n.as_str()) {
-                if idx == 0
+                if versions.is_empty()
                     && let Some(fmap) = v.get("features").and_then(|f| f.as_object())
                 {
                     for (fk, fv) in fmap {
@@ -286,7 +286,11 @@ pub async fn get_crate_detail(
         }
     }
 
-    let docs_base = src.docs_base.trim_end_matches('/');
+    let safe_docs_base = if validate_source_url(&src.docs_base).is_ok() {
+        src.docs_base.trim_end_matches('/')
+    } else {
+        "https://docs.rs"
+    };
     Ok(CrateDetail {
         name: name.to_string(),
         max_version: max_version.clone(),
@@ -294,7 +298,7 @@ pub async fn get_crate_detail(
         versions,
         features,
         crates_io_url: format!("https://crates.io/crates/{name}"),
-        docs_rs_url: format!("{docs_base}/{name}/{max_version}"),
+        docs_rs_url: format!("{safe_docs_base}/{name}/{max_version}"),
         repository,
     })
 }

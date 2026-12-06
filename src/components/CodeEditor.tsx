@@ -17,7 +17,15 @@ import {
   syntaxHighlighting,
 } from "@codemirror/language";
 import { autocompletion, CompletionContext } from "@codemirror/autocomplete";
+import { Diagnostic, lintGutter, setDiagnostics } from "@codemirror/lint";
 import { tags } from "@lezer/highlight";
+
+export interface EditorDiagnostic {
+  level: string;
+  message: string;
+  line?: number;
+  column?: number;
+}
 
 export interface JumpTarget {
   line: number;
@@ -42,6 +50,7 @@ interface CodeEditorProps {
   filePath: string;
   value: string;
   lspActive?: boolean;
+  diagnostics?: EditorDiagnostic[];
   jumpTo?: JumpTarget;
   onChange?: (value: string) => void;
   onSave?: () => void;
@@ -180,6 +189,7 @@ export function CodeEditor(props: CodeEditorProps) {
     const isRust = filePath.endsWith(".rs");
     const extensions = [
       lineNumbers(),
+      lintGutter(),
       highlightActiveLineGutter(),
       highlightActiveLine(),
       history(),
@@ -270,6 +280,32 @@ export function CodeEditor(props: CodeEditorProps) {
       effects: EditorView.scrollIntoView(pos, { y: "center" }),
     });
     view.focus();
+  });
+
+  createEffect(() => {
+    const diags = props.diagnostics ?? [];
+    if (!view) return;
+    const doc = view.state.doc;
+    const mapped: Diagnostic[] = diags
+      .filter((d) => (d.line ?? 1) >= 1 && (d.line ?? 1) <= doc.lines)
+      .map((d) => {
+        const lineInfo = doc.line(d.line ?? 1);
+        const col = Math.max(0, (d.column ?? 1) - 1);
+        const from = Math.min(lineInfo.from + col, lineInfo.to);
+        const to = Math.min(Math.max(from + 1, lineInfo.to), doc.length);
+        return {
+          from,
+          to,
+          severity:
+            d.level === "error"
+              ? "error"
+              : d.level === "warning"
+                ? "warning"
+                : "info",
+          message: d.message,
+        };
+      });
+    view.dispatch(setDiagnostics(view.state, mapped));
   });
 
   onCleanup(() => {

@@ -69,8 +69,20 @@ fn read_dir_recursive(
     Ok(nodes)
 }
 
-/// Reads a UTF-8 text file from disk.
+/// Maximum file size (4 MB) loaded into the editor to keep UI responsive.
+const MAX_EDITOR_FILE_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Reads a UTF-8 text file from disk with size and binary-file guards.
 pub fn read_file_content(path: &Path) -> Result<String, String> {
+    let meta = fs::metadata(path)
+        .map_err(|e| format!("Failed to inspect {}: {e}", path.display()))?;
+    if meta.len() > MAX_EDITOR_FILE_BYTES {
+        return Err(format!(
+            "File {} is too large ({} bytes; limit is 4 MB).",
+            path.display(),
+            meta.len()
+        ));
+    }
     fs::read_to_string(path).map_err(|e| format!("Failed to read {}: {e}", path.display()))
 }
 

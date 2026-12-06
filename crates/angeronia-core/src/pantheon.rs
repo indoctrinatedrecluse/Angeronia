@@ -1,0 +1,599 @@
+use crate::forum::list_installed_crates;
+use crate::logging::log_event;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ExtensionCategory {
+    Frontend,
+    Backend,
+    Fullstack,
+    Gamedev,
+    Embedded,
+    Database,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RequirementKind {
+    Binary,
+    RustupTarget,
+    Crate,
+}
+
+/// A compiler, CLI tool, rustup target, or crate registered by an extension.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ToolchainRequirement {
+    pub id: String,
+    pub name: String,
+    pub kind: RequirementKind,
+    pub check_cmd: Option<String>,
+    pub version_args: Vec<String>,
+    pub rustup_target: Option<String>,
+    pub crate_name: Option<String>,
+    pub specific_url: Option<String>,
+    pub generic_url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CrateConstraint {
+    pub crate_name: String,
+    pub major_version: String,
+}
+
+/// An Angeronia extension manifest (built-in or loaded from `.angeronia/extensions/*.json`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExtensionManifest {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub category: ExtensionCategory,
+    pub description: String,
+    pub enabled: bool,
+    pub builtin: bool,
+    pub keybindings: Vec<String>,
+    pub snippet_hooks: Vec<String>,
+    pub crate_constraints: Vec<CrateConstraint>,
+    pub requirements: Vec<ToolchainRequirement>,
+}
+
+/// Live scan result for a single registered requirement.
+#[derive(Debug, Clone, Serialize)]
+pub struct ScannedRequirement {
+    pub extension_id: String,
+    pub requirement_id: String,
+    pub name: String,
+    pub kind: RequirementKind,
+    pub installed: bool,
+    pub resolved_path: Option<String>,
+    pub version_output: Option<String>,
+    pub download_url: String,
+    pub is_specific_url: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ConflictKind {
+    Keybinding,
+    SnippetHook,
+    CrateConstraint,
+}
+
+/// A detected conflict between two enabled extensions.
+#[derive(Debug, Clone, Serialize)]
+pub struct ExtensionConflict {
+    pub id: String,
+    pub kind: ConflictKind,
+    pub resource: String,
+    pub extension_a: String,
+    pub extension_b: String,
+    pub resolved_winner: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConflictResolution {
+    pub conflict_id: String,
+    pub winner_extension_id: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PantheonStateReport {
+    pub extensions: Vec<ExtensionManifest>,
+    pub requirements: Vec<ScannedRequirement>,
+    pub conflicts: Vec<ExtensionConflict>,
+}
+
+/// Built-in ecosystem extensions for popular Rust frontend & backend stacks.
+pub fn builtin_extensions() -> Vec<ExtensionManifest> {
+    vec![
+        ExtensionManifest {
+            id: "ext-tauri".to_string(),
+            name: "Tauri v2 Desktop".to_string(),
+            version: "2.0.0".to_string(),
+            category: ExtensionCategory::Fullstack,
+            description: "Desktop WebView shell, IPC channels, and native bundling.".to_string(),
+            enabled: true,
+            builtin: true,
+            keybindings: vec!["Ctrl+Shift+B".to_string()],
+            snippet_hooks: vec!["webview-preview".to_string()],
+            crate_constraints: vec![CrateConstraint {
+                crate_name: "tauri".to_string(),
+                major_version: "2".to_string(),
+            }],
+            requirements: vec![
+                ToolchainRequirement {
+                    id: "req-cargo".to_string(),
+                    name: "cargo".to_string(),
+                    kind: RequirementKind::Binary,
+                    check_cmd: Some("cargo".to_string()),
+                    version_args: vec!["--version".to_string()],
+                    rustup_target: None,
+                    crate_name: None,
+                    specific_url: Some("https://rustup.rs/".to_string()),
+                    generic_url: "https://www.rust-lang.org/tools/install".to_string(),
+                },
+                ToolchainRequirement {
+                    id: "req-node".to_string(),
+                    name: "node".to_string(),
+                    kind: RequirementKind::Binary,
+                    check_cmd: Some("node".to_string()),
+                    version_args: vec!["--version".to_string()],
+                    rustup_target: None,
+                    crate_name: None,
+                    specific_url: Some("https://nodejs.org/en/download".to_string()),
+                    generic_url: "https://nodejs.org/".to_string(),
+                },
+            ],
+        },
+        ExtensionManifest {
+            id: "ext-leptos".to_string(),
+            name: "Leptos WASM".to_string(),
+            version: "0.7.0".to_string(),
+            category: ExtensionCategory::Frontend,
+            description: "Fine-grained reactive Rust web & WASM framework.".to_string(),
+            enabled: false,
+            builtin: true,
+            keybindings: vec!["Ctrl+Shift+W".to_string()],
+            snippet_hooks: vec!["wasm-preview".to_string()],
+            crate_constraints: vec![CrateConstraint {
+                crate_name: "leptos".to_string(),
+                major_version: "0.7".to_string(),
+            }],
+            requirements: vec![
+                ToolchainRequirement {
+                    id: "req-wasm-target".to_string(),
+                    name: "wasm32-unknown-unknown".to_string(),
+                    kind: RequirementKind::RustupTarget,
+                    check_cmd: None,
+                    version_args: vec![],
+                    rustup_target: Some("wasm32-unknown-unknown".to_string()),
+                    crate_name: None,
+                    specific_url: Some("https://rustwasm.github.io/docs/book/".to_string()),
+                    generic_url: "https://rustup.rs/".to_string(),
+                },
+                ToolchainRequirement {
+                    id: "req-trunk".to_string(),
+                    name: "trunk".to_string(),
+                    kind: RequirementKind::Binary,
+                    check_cmd: Some("trunk".to_string()),
+                    version_args: vec!["--version".to_string()],
+                    rustup_target: None,
+                    crate_name: None,
+                    specific_url: Some("https://trunkrs.dev/#install".to_string()),
+                    generic_url: "https://crates.io/crates/trunk".to_string(),
+                },
+            ],
+        },
+        ExtensionManifest {
+            id: "ext-dioxus".to_string(),
+            name: "Dioxus UI".to_string(),
+            version: "0.6.0".to_string(),
+            category: ExtensionCategory::Frontend,
+            description: "Cross-platform RSX UI framework for desktop, web, and mobile.".to_string(),
+            enabled: false,
+            builtin: true,
+            keybindings: vec!["Ctrl+Shift+W".to_string()],
+            snippet_hooks: vec!["wasm-preview".to_string()],
+            crate_constraints: vec![CrateConstraint {
+                crate_name: "dioxus".to_string(),
+                major_version: "0.6".to_string(),
+            }],
+            requirements: vec![ToolchainRequirement {
+                id: "req-dx".to_string(),
+                name: "dx (dioxus-cli)".to_string(),
+                kind: RequirementKind::Binary,
+                check_cmd: Some("dx".to_string()),
+                version_args: vec!["--version".to_string()],
+                rustup_target: None,
+                crate_name: None,
+                specific_url: Some("https://dioxuslabs.com/learn/0.6/getting_started".to_string()),
+                generic_url: "https://crates.io/crates/dioxus-cli".to_string(),
+            }],
+        },
+        ExtensionManifest {
+            id: "ext-axum".to_string(),
+            name: "Axum & Tokio Backend".to_string(),
+            version: "0.8.0".to_string(),
+            category: ExtensionCategory::Backend,
+            description: "Ergonomic async HTTP/WebSocket backend stack on Tokio.".to_string(),
+            enabled: true,
+            builtin: true,
+            keybindings: vec!["Ctrl+Shift+S".to_string()],
+            snippet_hooks: vec!["http-probe".to_string()],
+            crate_constraints: vec![CrateConstraint {
+                crate_name: "tokio".to_string(),
+                major_version: "1".to_string(),
+            }],
+            requirements: vec![ToolchainRequirement {
+                id: "req-tokio-crate".to_string(),
+                name: "tokio crate".to_string(),
+                kind: RequirementKind::Crate,
+                check_cmd: None,
+                version_args: vec![],
+                rustup_target: None,
+                crate_name: Some("tokio".to_string()),
+                specific_url: Some("https://crates.io/crates/tokio".to_string()),
+                generic_url: "https://crates.io/".to_string(),
+            }],
+        },
+        ExtensionManifest {
+            id: "ext-sqlx".to_string(),
+            name: "SQLx Database".to_string(),
+            version: "0.8.0".to_string(),
+            category: ExtensionCategory::Database,
+            description: "Async, compile-time checked SQL queries without an ORM.".to_string(),
+            enabled: false,
+            builtin: true,
+            keybindings: vec![],
+            snippet_hooks: vec![],
+            crate_constraints: vec![CrateConstraint {
+                crate_name: "tokio".to_string(),
+                major_version: "1".to_string(),
+            }],
+            requirements: vec![ToolchainRequirement {
+                id: "req-sqlx-cli".to_string(),
+                name: "sqlx-cli".to_string(),
+                kind: RequirementKind::Binary,
+                check_cmd: Some("sqlx".to_string()),
+                version_args: vec!["--version".to_string()],
+                rustup_target: None,
+                crate_name: None,
+                specific_url: None,
+                generic_url: "https://crates.io/crates/sqlx-cli".to_string(),
+            }],
+        },
+        ExtensionManifest {
+            id: "ext-bevy".to_string(),
+            name: "Bevy Engine".to_string(),
+            version: "0.15.0".to_string(),
+            category: ExtensionCategory::Gamedev,
+            description: "Data-driven ECS game & graphics engine in Rust.".to_string(),
+            enabled: false,
+            builtin: true,
+            keybindings: vec![],
+            snippet_hooks: vec!["canvas-preview".to_string()],
+            crate_constraints: vec![CrateConstraint {
+                crate_name: "bevy".to_string(),
+                major_version: "0.15".to_string(),
+            }],
+            requirements: vec![ToolchainRequirement {
+                id: "req-rust-lld".to_string(),
+                name: "rustup".to_string(),
+                kind: RequirementKind::Binary,
+                check_cmd: Some("rustup".to_string()),
+                version_args: vec!["--version".to_string()],
+                rustup_target: None,
+                crate_name: None,
+                specific_url: Some("https://bevyengine.org/learn/quick-start/getting-started/setup/".to_string()),
+                generic_url: "https://rustup.rs/".to_string(),
+            }],
+        },
+    ]
+}
+
+/// Loads custom extension manifests from `<workspace>/.angeronia/extensions/*.json`
+/// and merges them with built-in extensions.
+pub fn load_all_extensions(
+    workspace_root: Option<&Path>,
+    enabled_overrides: &HashMap<String, bool>,
+) -> Vec<ExtensionManifest> {
+    let mut list = builtin_extensions();
+
+    if let Some(root) = workspace_root {
+        let ext_dir = root.join(".angeronia").join("extensions");
+        if ext_dir.is_dir()
+            && let Ok(entries) = fs::read_dir(&ext_dir)
+        {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.extension().and_then(|e| e.to_str()) == Some("json")
+                    && let Ok(raw) = fs::read_to_string(&p)
+                {
+                    match serde_json::from_str::<ExtensionManifest>(&raw) {
+                        Ok(mut ext) => {
+                            ext.builtin = false;
+                            if !list.iter().any(|existing| existing.id == ext.id) {
+                                list.push(ext);
+                            }
+                        }
+                        Err(e) => {
+                            log_event(
+                                "WARN",
+                                "pantheon",
+                                &format!("Invalid extension manifest {}: {e}", p.display()),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    for ext in &mut list {
+        if let Some(&enabled) = enabled_overrides.get(&ext.id) {
+            ext.enabled = enabled;
+        }
+    }
+
+    list
+}
+
+/// Evaluates all enabled extensions for requirements and conflicts.
+pub fn evaluate_pantheon(
+    extensions: &[ExtensionManifest],
+    workspace_root: Option<&Path>,
+    resolutions: &[ConflictResolution],
+) -> PantheonStateReport {
+    let installed_targets = query_rustup_targets();
+    let installed_crates: HashSet<String> = workspace_root
+        .and_then(|r| list_installed_crates(r).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|c| c.name)
+        .collect();
+
+    let mut requirements = Vec::new();
+    for ext in extensions.iter().filter(|e| e.enabled) {
+        for req in &ext.requirements {
+            let scanned = scan_requirement(ext, req, &installed_targets, &installed_crates);
+            requirements.push(scanned);
+        }
+    }
+
+    let conflicts = detect_conflicts(extensions, resolutions);
+
+    PantheonStateReport {
+        extensions: extensions.to_vec(),
+        requirements,
+        conflicts,
+    }
+}
+
+fn scan_requirement(
+    ext: &ExtensionManifest,
+    req: &ToolchainRequirement,
+    installed_targets: &HashSet<String>,
+    installed_crates: &HashSet<String>,
+) -> ScannedRequirement {
+    let (download_url, is_specific_url) = match &req.specific_url {
+        Some(url) if !url.trim().is_empty() => (url.clone(), true),
+        _ => (req.generic_url.clone(), false),
+    };
+
+    match req.kind {
+        RequirementKind::Binary => {
+            let cmd_name = req.check_cmd.as_deref().unwrap_or(&req.name);
+            let resolved_path = resolve_binary_path(cmd_name);
+            let version_output = if resolved_path.is_some() {
+                Command::new(cmd_name)
+                    .args(&req.version_args)
+                    .output()
+                    .ok()
+                    .filter(|o| o.status.success())
+                    .map(|o| String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or("").trim().to_string())
+            } else {
+                None
+            };
+
+            ScannedRequirement {
+                extension_id: ext.id.clone(),
+                requirement_id: req.id.clone(),
+                name: req.name.clone(),
+                kind: req.kind.clone(),
+                installed: resolved_path.is_some(),
+                resolved_path,
+                version_output,
+                download_url,
+                is_specific_url,
+            }
+        }
+        RequirementKind::RustupTarget => {
+            let target = req.rustup_target.as_deref().unwrap_or(&req.name);
+            let installed = installed_targets.contains(target);
+            ScannedRequirement {
+                extension_id: ext.id.clone(),
+                requirement_id: req.id.clone(),
+                name: req.name.clone(),
+                kind: req.kind.clone(),
+                installed,
+                resolved_path: if installed {
+                    Some(format!("rustup target:{target}"))
+                } else {
+                    None
+                },
+                version_output: None,
+                download_url,
+                is_specific_url,
+            }
+        }
+        RequirementKind::Crate => {
+            let crate_name = req.crate_name.as_deref().unwrap_or(&req.name);
+            let installed = installed_crates.contains(crate_name);
+            ScannedRequirement {
+                extension_id: ext.id.clone(),
+                requirement_id: req.id.clone(),
+                name: req.name.clone(),
+                kind: req.kind.clone(),
+                installed,
+                resolved_path: if installed {
+                    Some(format!("Cargo.toml:{crate_name}"))
+                } else {
+                    None
+                },
+                version_output: None,
+                download_url,
+                is_specific_url,
+            }
+        }
+    }
+}
+
+fn resolve_binary_path(cmd: &str) -> Option<String> {
+    let finder = if cfg!(windows) { "where" } else { "which" };
+    let out = Command::new(finder).arg(cmd).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .next()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn query_rustup_targets() -> HashSet<String> {
+    let Ok(out) = Command::new("rustup")
+        .args(["target", "list", "--installed"])
+        .output()
+    else {
+        return HashSet::new();
+    };
+    if !out.status.success() {
+        return HashSet::new();
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
+/// Detects overlapping keybindings, snippet hooks, and incompatible crate constraints
+/// across enabled extensions, applying any user-selected resolutions.
+pub fn detect_conflicts(
+    extensions: &[ExtensionManifest],
+    resolutions: &[ConflictResolution],
+) -> Vec<ExtensionConflict> {
+    let enabled: Vec<&ExtensionManifest> = extensions.iter().filter(|e| e.enabled).collect();
+    let res_map: HashMap<&str, &str> = resolutions
+        .iter()
+        .map(|r| (r.conflict_id.as_str(), r.winner_extension_id.as_str()))
+        .collect();
+
+    let mut conflicts = Vec::new();
+
+    for i in 0..enabled.len() {
+        for j in (i + 1)..enabled.len() {
+            let a = enabled[i];
+            let b = enabled[j];
+
+            for kb in &a.keybindings {
+                if b.keybindings.contains(kb) {
+                    let id = format!("kb:{}:{}:{}", kb, a.id, b.id);
+                    let winner = res_map.get(id.as_str()).map(|s| (*s).to_string());
+                    conflicts.push(ExtensionConflict {
+                        id,
+                        kind: ConflictKind::Keybinding,
+                        resource: kb.clone(),
+                        extension_a: a.id.clone(),
+                        extension_b: b.id.clone(),
+                        resolved_winner: winner,
+                    });
+                }
+            }
+
+            for hook in &a.snippet_hooks {
+                if b.snippet_hooks.contains(hook) {
+                    let id = format!("hook:{}:{}:{}", hook, a.id, b.id);
+                    let winner = res_map.get(id.as_str()).map(|s| (*s).to_string());
+                    conflicts.push(ExtensionConflict {
+                        id,
+                        kind: ConflictKind::SnippetHook,
+                        resource: hook.clone(),
+                        extension_a: a.id.clone(),
+                        extension_b: b.id.clone(),
+                        resolved_winner: winner,
+                    });
+                }
+            }
+
+            for ca in &a.crate_constraints {
+                for cb in &b.crate_constraints {
+                    if ca.crate_name == cb.crate_name && ca.major_version != cb.major_version {
+                        let id = format!("crate:{}:{}:{}", ca.crate_name, a.id, b.id);
+                        let winner = res_map.get(id.as_str()).map(|s| (*s).to_string());
+                        conflicts.push(ExtensionConflict {
+                            id,
+                            kind: ConflictKind::CrateConstraint,
+                            resource: format!(
+                                "{} ({} vs {})",
+                                ca.crate_name, ca.major_version, cb.major_version
+                            ),
+                            extension_a: a.id.clone(),
+                            extension_b: b.id.clone(),
+                            resolved_winner: winner,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    conflicts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_and_resolves_overlapping_keybindings_and_hooks() {
+        let mut exts = builtin_extensions();
+        for ext in &mut exts {
+            if ext.id == "ext-leptos" || ext.id == "ext-dioxus" {
+                ext.enabled = true;
+            }
+        }
+        let conflicts = detect_conflicts(&exts, &[]);
+        assert!(conflicts.iter().any(|c| c.kind == ConflictKind::Keybinding && c.resource == "Ctrl+Shift+W"));
+        assert!(conflicts.iter().any(|c| c.kind == ConflictKind::SnippetHook && c.resource == "wasm-preview"));
+
+        let kb_id = conflicts[0].id.clone();
+        let resolved = detect_conflicts(
+            &exts,
+            &[ConflictResolution {
+                conflict_id: kb_id.clone(),
+                winner_extension_id: "ext-leptos".to_string(),
+            }],
+        );
+        let target = resolved.into_iter().find(|c| c.id == kb_id).unwrap();
+        assert_eq!(target.resolved_winner.as_deref(), Some("ext-leptos"));
+    }
+
+    #[test]
+    fn scans_cargo_binary_with_resolved_path() {
+        let exts = builtin_extensions();
+        let report = evaluate_pantheon(&exts, None, &[]);
+        let cargo_req = report
+            .requirements
+            .iter()
+            .find(|r| r.requirement_id == "req-cargo")
+            .expect("req-cargo should be scanned for enabled Tauri extension");
+        assert!(cargo_req.installed);
+        assert!(cargo_req.resolved_path.is_some());
+    }
+}

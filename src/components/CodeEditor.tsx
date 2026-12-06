@@ -1,13 +1,16 @@
 import { createEffect, onCleanup, onMount } from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
-import { EditorState } from "@codemirror/state";
+import { EditorState, StateEffect, StateField } from "@codemirror/state";
 import {
+  Decoration,
+  DecorationSet,
   EditorView,
   hoverTooltip,
   keymap,
   lineNumbers,
   highlightActiveLine,
   highlightActiveLineGutter,
+  WidgetType,
 } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { rust } from "@codemirror/lang-rust";
@@ -26,6 +29,96 @@ export interface EditorDiagnostic {
   line?: number;
   column?: number;
 }
+
+export interface OracleInlinePreview {
+  snippetId: string;
+  endLine: number;
+  success: boolean;
+  timedOut: boolean;
+  stdout: string;
+  stderr: string;
+  visualHtml?: string | null;
+  durationMs: number;
+}
+
+class OracleInlineWidget extends WidgetType {
+  constructor(readonly item: OracleInlinePreview) {
+    super();
+  }
+
+  eq(other: OracleInlineWidget) {
+    return (
+      this.item.snippetId === other.item.snippetId &&
+      this.item.durationMs === other.item.durationMs &&
+      this.item.stdout === other.item.stdout &&
+      this.item.stderr === other.item.stderr &&
+      this.item.visualHtml === other.item.visualHtml
+    );
+  }
+
+  toDOM() {
+    const wrap = document.createElement("div");
+    wrap.className = `cm-oracle-inline ${this.item.success ? "ok" : "err"}`;
+
+    const head = document.createElement("div");
+    head.className = "cm-oracle-inline-head";
+    head.textContent = this.item.timedOut
+      ? `🔮 Oracle Timed Out (${this.item.durationMs} ms)`
+      : this.item.success
+        ? `🔮 Oracle Output (${this.item.durationMs} ms)`
+        : `🔮 Oracle Error (${this.item.durationMs} ms)`;
+    wrap.appendChild(head);
+
+    if (this.item.visualHtml) {
+      const frame = document.createElement("iframe");
+      frame.className = "cm-oracle-iframe";
+      frame.setAttribute("sandbox", "allow-scripts");
+      frame.srcdoc = this.item.visualHtml;
+      wrap.appendChild(frame);
+    }
+
+    const bodyText = this.item.success ? this.item.stdout : this.item.stderr;
+    if (bodyText.trim()) {
+      const pre = document.createElement("pre");
+      pre.className = "cm-oracle-inline-pre";
+      pre.textContent = bodyText.trim();
+      wrap.appendChild(pre);
+    }
+
+    return wrap;
+  }
+
+  ignoreEvent() {
+    return true;
+  }
+}
+
+const setOracleInlineEffect = StateEffect.define<OracleInlinePreview[]>();
+
+const oracleInlineField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(deco, tr) {
+    for (const ef of tr.effects) {
+      if (ef.is(setOracleInlineEffect)) {
+        const doc = tr.state.doc;
+        const widgets = ef.value
+          .filter((item) => item.endLine >= 1 && item.endLine <= doc.lines)
+          .sort((a, b) => a.endLine - b.endLine)
+          .map((item) => {
+            const lineEnd = doc.line(item.endLine).to;
+            return Decoration.widget({
+              widget: new OracleInlineWidget(item),
+              side: 1,
+              block: true,
+            }).range(lineEnd);
+          });
+        return Decoration.set(widgets, true);
+      }
+    }
+    return deco.map(tr.changes);
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
 
 export interface JumpTarget {
   line: number;
@@ -51,6 +144,7 @@ interface CodeEditorProps {
   value: string;
   lspActive?: boolean;
   diagnostics?: EditorDiagnostic[];
+  oraclePreviews?: OracleInlinePreview[];
   jumpTo?: JumpTarget;
   onChange?: (value: string) => void;
   onSave?: () => void;
@@ -196,6 +290,7 @@ export function CodeEditor(props: CodeEditorProps) {
       bracketMatching(),
       imperialRomanTheme,
       syntaxHighlighting(imperialHighlightStyle),
+      oracleInlineField,
       lspHoverExt(filePath),
       autocompletion({ override: [lspCompletionSource(filePath)] }),
       keymap.of([
@@ -306,6 +401,14 @@ export function CodeEditor(props: CodeEditorProps) {
         };
       });
     view.dispatch(setDiagnostics(view.state, mapped));
+  });
+
+  createEffect(() => {
+    const previews = props.oraclePreviews ?? [];
+    if (!view) return;
+    view.dispatch({
+      effects: setOracleInlineEffect.of(previews),
+    });
   });
 
   onCleanup(() => {

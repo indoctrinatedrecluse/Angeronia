@@ -14,8 +14,12 @@ use angeronia_core::lsp::{
     LspCompletionItem, LspEvent, LspLocation, LspManager, LspStatus,
 };
 use angeronia_core::oracle::{OracleRunResult, OracleSnippet, extract_snippets, run_oracle_snippet};
+use angeronia_core::pantheon::{
+    ConflictResolution, PantheonStateReport, evaluate_pantheon, load_all_extensions,
+};
 use angeronia_core::pty::PtyManager;
 use angeronia_core::{SanctumStatus, get_sanctum_status};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::State;
@@ -264,6 +268,23 @@ async fn lsp_goto_definition(
         .await
 }
 
+// --- The Pantheon (Extension Manager, Conflicts & Toolchain Scanner) ---
+
+#[tauri::command]
+async fn pantheon_evaluate(
+    workspace_root: Option<String>,
+    enabled_overrides: HashMap<String, bool>,
+    resolutions: Vec<ConflictResolution>,
+) -> Result<PantheonStateReport, String> {
+    tokio::task::spawn_blocking(move || {
+        let root_buf = workspace_root.filter(|s| !s.is_empty()).map(PathBuf::from);
+        let exts = load_all_extensions(root_buf.as_deref(), &enabled_overrides);
+        evaluate_pantheon(&exts, root_buf.as_deref(), &resolutions)
+    })
+    .await
+    .map_err(|e| format!("Pantheon evaluation failed: {e}"))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     install_panic_hook();
@@ -306,7 +327,8 @@ pub fn run() {
             lsp_did_save,
             lsp_hover,
             lsp_completion,
-            lsp_goto_definition
+            lsp_goto_definition,
+            pantheon_evaluate
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

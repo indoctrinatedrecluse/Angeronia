@@ -47,6 +47,8 @@ pub struct OracleRunResult {
     pub timed_out: bool,
     pub stdout: String,
     pub stderr: String,
+    pub visual_html: Option<String>,
+    pub wasm_base64: Option<String>,
     pub diagnostics: Vec<OracleDiagnostic>,
     pub duration_ms: u128,
 }
@@ -153,6 +155,8 @@ pub async fn run_oracle_snippet(
                 timed_out: false,
                 stdout: String::new(),
                 stderr: truncate_bounded(&err, MAX_ORACLE_OUTPUT_CHARS),
+                visual_html: None,
+                wasm_base64: None,
                 diagnostics: Vec::new(),
                 duration_ms: start.elapsed().as_millis(),
             };
@@ -166,10 +170,17 @@ pub async fn run_oracle_snippet(
             timed_out: false,
             stdout: String::new(),
             stderr: format!("Snippet '{snippet_id}' not found in active buffer."),
+            visual_html: None,
+            wasm_base64: None,
             diagnostics: Vec::new(),
             duration_ms: start.elapsed().as_millis(),
         };
     };
+
+    // If marked for WASM visual sandbox (`// @oracle:wasm`), compile to wasm32-unknown-unknown
+    if target.code.contains("@oracle:wasm") || source.contains("// @oracle:wasm") {
+        return run_wasm_visual_snippet(source, &target, start).await;
+    }
 
     // If it's a #[test] inside a Cargo workspace, run it via `cargo test <name> -- --exact --nocapture`
     if target.kind == OracleSnippetKind::Test
@@ -212,6 +223,8 @@ async fn run_isolated_rustc(
             timed_out: false,
             stdout: String::new(),
             stderr: msg,
+            visual_html: None,
+            wasm_base64: None,
             diagnostics: Vec::new(),
             duration_ms: start.elapsed().as_millis(),
         };
@@ -234,6 +247,8 @@ async fn run_isolated_rustc(
             timed_out: false,
             stdout: String::new(),
             stderr: msg,
+            visual_html: None,
+            wasm_base64: None,
             diagnostics: Vec::new(),
             duration_ms: start.elapsed().as_millis(),
         };
@@ -263,6 +278,8 @@ async fn run_isolated_rustc(
                 timed_out: false,
                 stdout: String::new(),
                 stderr: msg,
+                visual_html: None,
+                wasm_base64: None,
                 diagnostics: Vec::new(),
                 duration_ms: start.elapsed().as_millis(),
             };
@@ -274,6 +291,8 @@ async fn run_isolated_rustc(
                 timed_out: true,
                 stdout: String::new(),
                 stderr: "Oracle compilation timed out.".to_string(),
+                visual_html: None,
+                wasm_base64: None,
                 diagnostics: Vec::new(),
                 duration_ms: start.elapsed().as_millis(),
             };
@@ -295,6 +314,8 @@ async fn run_isolated_rustc(
             timed_out: false,
             stdout: String::new(),
             stderr: truncate_bounded(&stderr_text, MAX_ORACLE_OUTPUT_CHARS),
+            visual_html: None,
+            wasm_base64: None,
             diagnostics,
             duration_ms: start.elapsed().as_millis(),
         };
@@ -303,6 +324,103 @@ async fn run_isolated_rustc(
     let mut run_cmd = Command::new(&bin_path);
     run_cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     execute_with_timeout(run_cmd, &target.id, start).await
+}
+
+async fn run_wasm_visual_snippet(
+    full_source: &str,
+    target: &OracleSnippet,
+    start: Instant,
+) -> OracleRunResult {
+    let sandbox_dir = oracle_sandbox_dir();
+    let _ = fs::create_dir_all(&sandbox_dir);
+    let src_path = sandbox_dir.join("oracle_wasm.rs");
+    let wasm_path = sandbox_dir.join("oracle_wasm.wasm");
+
+    if let Err(e) = fs::write(&src_path, full_source) {
+        return OracleRunResult {
+            snippet_id: target.id.clone(),
+            success: false,
+            timed_out: false,
+            stdout: String::new(),
+            stderr: format!("Failed to write WASM source: {e}"),
+            visual_html: None,
+            wasm_base64: None,
+            diagnostics: Vec::new(),
+            duration_ms: start.elapsed().as_millis(),
+        };
+    }
+
+    let compile = Command::new("rustc")
+        .args([
+            "--edition",
+            "2024",
+            "--crate-type",
+            "cdylib",
+            "--target",
+            "wasm32-unknown-unknown",
+            "--error-format=json",
+        ])
+        .arg(&src_path)
+        .arg("-o")
+        .arg(&wasm_path)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .await;
+
+    match compile {
+        Ok(out) if out.status.success() => {
+            let bytes = fs::read(&wasm_path).unwrap_or_default();
+            let b64 = encode_base64(&bytes);
+            OracleRunResult {
+                snippet_id: target.id.clone(),
+                success: true,
+                timed_out: false,
+                stdout: format!("Compiled {} bytes to wasm32-unknown-unknown.", bytes.len()),
+                stderr: String::new(),
+                visual_html: None,
+                wasm_base64: Some(b64),
+                diagnostics: Vec::new(),
+                duration_ms: start.elapsed().as_millis(),
+            }
+        }
+        Ok(out) => {
+            let raw_err = String::from_utf8_lossy(&out.stderr);
+            let (diagnostics, rendered) = parse_rustc_json_diagnostics(&raw_err);
+            let hint = if raw_err.contains("wasm32-unknown-unknown") {
+                "\nHint: Install the WASM target via `rustup target add wasm32-unknown-unknown`."
+            } else {
+                ""
+            };
+            let err_text = if rendered.is_empty() {
+                format!("{raw_err}{hint}")
+            } else {
+                format!("{}{hint}", rendered.join("\n"))
+            };
+            OracleRunResult {
+                snippet_id: target.id.clone(),
+                success: false,
+                timed_out: false,
+                stdout: String::new(),
+                stderr: truncate_bounded(&err_text, MAX_ORACLE_OUTPUT_CHARS),
+                visual_html: None,
+                wasm_base64: None,
+                diagnostics,
+                duration_ms: start.elapsed().as_millis(),
+            }
+        }
+        Err(e) => OracleRunResult {
+            snippet_id: target.id.clone(),
+            success: false,
+            timed_out: false,
+            stdout: String::new(),
+            stderr: format!("Failed to invoke rustc for WASM: {e}"),
+            visual_html: None,
+            wasm_base64: None,
+            diagnostics: Vec::new(),
+            duration_ms: start.elapsed().as_millis(),
+        },
+    }
 }
 
 fn build_harness_source(full_source: &str, target: &OracleSnippet) -> String {
@@ -381,6 +499,8 @@ async fn execute_with_timeout(
                 timed_out: false,
                 stdout: String::new(),
                 stderr: msg,
+                visual_html: None,
+                wasm_base64: None,
                 diagnostics: Vec::new(),
                 duration_ms: start.elapsed().as_millis(),
             };
@@ -389,27 +509,35 @@ async fn execute_with_timeout(
 
     let pid = child.id();
     match tokio::time::timeout(Duration::from_secs(ORACLE_TIMEOUT_SECS), child.wait_with_output()).await {
-        Ok(Ok(output)) => OracleRunResult {
-            snippet_id: snippet_id.to_string(),
-            success: output.status.success(),
-            timed_out: false,
-            stdout: truncate_bounded(
+        Ok(Ok(output)) => {
+            let stdout = truncate_bounded(
                 &String::from_utf8_lossy(&output.stdout),
                 MAX_ORACLE_OUTPUT_CHARS,
-            ),
-            stderr: truncate_bounded(
-                &String::from_utf8_lossy(&output.stderr),
-                MAX_ORACLE_OUTPUT_CHARS,
-            ),
-            diagnostics: Vec::new(),
-            duration_ms: start.elapsed().as_millis(),
-        },
+            );
+            let visual_html = extract_visual_html(&stdout);
+            OracleRunResult {
+                snippet_id: snippet_id.to_string(),
+                success: output.status.success(),
+                timed_out: false,
+                stdout,
+                stderr: truncate_bounded(
+                    &String::from_utf8_lossy(&output.stderr),
+                    MAX_ORACLE_OUTPUT_CHARS,
+                ),
+                visual_html,
+                wasm_base64: None,
+                diagnostics: Vec::new(),
+                duration_ms: start.elapsed().as_millis(),
+            }
+        }
         Ok(Err(e)) => OracleRunResult {
             snippet_id: snippet_id.to_string(),
             success: false,
             timed_out: false,
             stdout: String::new(),
             stderr: truncate_bounded(&format!("Execution error: {e}"), MAX_ORACLE_OUTPUT_CHARS),
+            visual_html: None,
+            wasm_base64: None,
             diagnostics: Vec::new(),
             duration_ms: start.elapsed().as_millis(),
         },
@@ -432,11 +560,54 @@ async fn execute_with_timeout(
                 timed_out: true,
                 stdout: String::new(),
                 stderr: format!("Oracle execution timed out after {ORACLE_TIMEOUT_SECS}s."),
+                visual_html: None,
+                wasm_base64: None,
                 diagnostics: Vec::new(),
                 duration_ms: start.elapsed().as_millis(),
             }
         }
     }
+}
+
+fn extract_visual_html(stdout: &str) -> Option<String> {
+    if let Some(rest) = stdout.split("ANGERONIA_VISUAL_HTML:").nth(1) {
+        let trimmed = rest.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    if let Some(start) = stdout.find("<svg")
+        && let Some(end_rel) = stdout[start..].find("</svg>")
+    {
+        let svg = &stdout[start..start + end_rel + 6];
+        return Some(format!(
+            "<!doctype html><html><body style=\"margin:0;background:#0e0a16;display:grid;place-items:center;min-height:100vh;\">{svg}</body></html>"
+        ));
+    }
+    None
+}
+
+fn encode_base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as usize;
+        let b1 = *chunk.get(1).unwrap_or(&0) as usize;
+        let b2 = *chunk.get(2).unwrap_or(&0) as usize;
+        out.push(TABLE[b0 >> 2] as char);
+        out.push(TABLE[((b0 & 0x03) << 4) | (b1 >> 4)] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[((b1 & 0x0F) << 2) | (b2 >> 6)] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[b2 & 0x3F] as char
+        } else {
+            '='
+        });
+    }
+    out
 }
 
 fn parse_rustc_json_diagnostics(raw: &str) -> (Vec<OracleDiagnostic>, Vec<String>) {

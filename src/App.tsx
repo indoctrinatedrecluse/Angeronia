@@ -19,9 +19,10 @@ import {
   Package,
   ShieldAlert,
   Cpu,
+  Puzzle,
 } from "lucide-solid";
 import angeroniaIcon from "./assets/angeronia-icon.png";
-import { CodeEditor, JumpTarget } from "./components/CodeEditor";
+import { CodeEditor, JumpTarget, OracleInlinePreview } from "./components/CodeEditor";
 import { FileTree, WorkspaceNode } from "./components/FileTree";
 import { TerminalPanel } from "./components/TerminalPanel";
 import {
@@ -31,6 +32,7 @@ import {
 } from "./components/OraclePanel";
 import { ForumPanel } from "./components/ForumPanel";
 import { BoundedLogEntry, LogsPanel } from "./components/LogsPanel";
+import { PantheonPanel, PantheonStateReport } from "./components/PantheonPanel";
 import "./App.css";
 
 interface SanctumStatus {
@@ -103,7 +105,7 @@ type ForgeEvent =
   | { kind: "finished"; success: boolean; code: number; duration_ms: number };
 
 type ForgeTab = "terminal" | "diagnostics" | "output";
-type RightPillar = "oracle" | "forum" | "logs";
+type RightPillar = "oracle" | "forum" | "pantheon" | "logs";
 
 export function App() {
   const [status, setStatus] = createSignal<SanctumStatus>({
@@ -153,6 +155,7 @@ export function App() {
 
   // Bounded Sanctum logs
   const [sanctumLogs, setSanctumLogs] = createSignal<BoundedLogEntry[]>([]);
+  const [pantheonMissing, setPantheonMissing] = createSignal(0);
 
   const refreshSanctumLogs = async () => {
     try {
@@ -209,6 +212,25 @@ export function App() {
     return combinedDiagnostics().filter(
       (d) => d.file && d.file.replace(/\\/g, "/").toLowerCase() === normCurrent
     );
+  };
+
+  const activeOraclePreviews = (): OracleInlinePreview[] => {
+    const results = oracleResults();
+    return oracleSnippets()
+      .filter((s) => Boolean(results[s.id]))
+      .map((s) => {
+        const r = results[s.id];
+        return {
+          snippetId: s.id,
+          endLine: s.end_line,
+          success: r.success,
+          timedOut: r.timed_out,
+          stdout: r.stdout,
+          stderr: r.stderr,
+          visualHtml: r.visual_html,
+          durationMs: r.duration_ms,
+        };
+      });
   };
 
   const startLspForWorkspace = async (root: string) => {
@@ -664,6 +686,13 @@ export function App() {
             <Package size={20} />
           </button>
           <button
+            class={`pillar-tab ${rightPillar() === "pantheon" ? "active" : ""}`}
+            onClick={() => setRightPillar("pantheon")}
+            data-tip="The Pantheon — Extension Manager, Conflict Resolver & Toolchain Scanner"
+          >
+            <Puzzle size={20} />
+          </button>
+          <button
             class={`pillar-tab ${rightPillar() === "logs" ? "active" : ""}`}
             onClick={() => {
               setRightPillar("logs");
@@ -784,6 +813,7 @@ export function App() {
                   value={tab().content}
                   lspActive={lspStatus().running}
                   diagnostics={activeFileDiagnostics()}
+                  oraclePreviews={activeOraclePreviews()}
                   jumpTo={jumpTarget()}
                   onChange={updateActiveContent}
                   onSave={saveActiveTab}
@@ -965,7 +995,9 @@ export function App() {
                 ? "🔮 The Oracle — Live Snippets"
                 : rightPillar() === "forum"
                   ? "📦 The Forum — Crates"
-                  : "🛡️ Sanctum Logs"}
+                  : rightPillar() === "pantheon"
+                    ? "🧩 The Pantheon — Extensions"
+                    : "🛡️ Sanctum Logs"}
             </span>
           </div>
 
@@ -986,6 +1018,17 @@ export function App() {
               <ForumPanel
                 workspaceRoot={workspaceRoot()}
                 onManifestChanged={refreshManifestAndTree}
+              />
+            </Show>
+
+            <Show when={rightPillar() === "pantheon"}>
+              <PantheonPanel
+                workspaceRoot={workspaceRoot()}
+                onReportUpdated={(rep: PantheonStateReport) => {
+                  setPantheonMissing(
+                    rep.requirements.filter((r) => !r.installed).length
+                  );
+                }}
               />
             </Show>
 
@@ -1012,6 +1055,9 @@ export function App() {
             : `Tauri v2 Monolith • Edition ${status().rust_edition}`}
         </span>
         <span class="lsp-status-pill" title={lspStatus().message}>
+          <Show when={pantheonMissing() > 0}>
+            <span class="gold-badge">{pantheonMissing()} toolchain missing</span>
+          </Show>
           <Cpu size={12} />
           {lspStatus().running
             ? "rust-analyzer: Active"

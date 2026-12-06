@@ -22,9 +22,10 @@
 
 ## 🔮 Phase 3 — The Oracle (Live Contained Snippet Preview)
 - [x] **Side-Pane Snippet Runner** — run isolated `fn main()`, `#[test]`, and helper `fn` blocks extracted via `tree-sitter-rust` (with optional auto-run on save)
-- [ ] **Inline CodeMirror 6 Preview Widgets** — render live output cards directly inline via `Decoration.widget`
+- [x] **Inline CodeMirror 6 Preview Widgets** — render live output cards directly inline via `Decoration.widget`
 - [x] **Pre-Warmed Scratch Workspace** — shared temp sandbox for fast `rustc` / `cargo test` execution
 - [x] **Proper Error & Panic Handling** — structured compiler error spans, execution timeouts, and bounded stdout/stderr truncation
+- [x] **Interactive Visual Previews** — sandboxed `<iframe>` SVG/HTML visual output and `wasm32-unknown-unknown` (`// @oracle:wasm`) compilation support
 
 ---
 
@@ -37,13 +38,13 @@
 ---
 
 ## 🧩 Phase 5 — The Pantheon (Extension Manager, Conflict Resolution & Toolchain Engine)
-- [ ] **Extension Manager & Loaded Extensions** — modular plugin/extension architecture supporting popular Rust ecosystems (frontend & backend frameworks like Tauri, Leptos, Dioxus, Bevy, Axum, Actix, Tokio, SQLx, etc.)
-- [ ] **Conflict Resolution Engine** — detect and resolve overlapping keybindings, LSP providers, snippet runners, crate version constraints, and extension hook priorities
-- [ ] **Compiler & Toolchain Registration Engine**:
-  - Extensions declaratively register required compilers, system packages, CLI tools, and crates (e.g., `wasm-pack`, `trunk`, `lld`, `sqlx-cli`, `rustup` targets)
+- [x] **Extension Manager & Loaded Extensions** — modular plugin/extension architecture supporting popular Rust ecosystems (Tauri, Leptos, Dioxus, Bevy, Axum, SQLx) plus custom `.angeronia/extensions/*.json` manifests
+- [x] **Conflict Resolution Engine** — detect and resolve overlapping keybindings, snippet hooks, and crate version constraints
+- [x] **Compiler & Toolchain Registration Engine**:
+  - Extensions declaratively register required compilers, system packages, CLI tools, `rustup` targets, and crates
   - Automatic environment scanning on startup/load
-  - **UI Missing-Dependency Notifier** with direct download links (specific versioned/platform URLs when matched, or generic official fallback links when lookup fails)
-  - Automatic path/location injection into the requesting extension when tools are already installed
+  - **UI Missing-Dependency Notifier** with direct download links (specific URLs when matched, or generic official fallback links when unspecified)
+  - Automatic path/location resolution when tools are already installed
 
 ---
 

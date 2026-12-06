@@ -25,6 +25,8 @@ export interface OracleRunResult {
   timed_out: boolean;
   stdout: string;
   stderr: string;
+  visual_html?: string | null;
+  wasm_base64?: string | null;
   diagnostics: OracleDiagnostic[];
   duration_ms: number;
 }
@@ -124,6 +126,14 @@ export function OraclePanel(props: OraclePanelProps) {
                           <Clock size={11} /> {r().duration_ms} ms
                         </span>
                       </div>
+
+                      <Show when={r().visual_html}>
+                        <iframe
+                          class="oracle-visual-frame"
+                          sandbox="allow-scripts"
+                          srcdoc={r().visual_html!}
+                        />
+                      </Show>
 
                       <Show when={r().stdout.trim().length > 0}>
                         <pre class="oracle-stdout">{r().stdout}</pre>

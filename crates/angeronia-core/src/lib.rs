@@ -4,6 +4,7 @@ pub mod fs;
 pub mod logging;
 pub mod lsp;
 pub mod oracle;
+pub mod pantheon;
 pub mod pty;
 
 use serde::Serialize;

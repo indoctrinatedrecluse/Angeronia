@@ -99,6 +99,12 @@ export function App() {
   const [logs, setLogs] = createSignal<LogLine[]>([]);
   const [diagnostics, setDiagnostics] = createSignal<ForgeDiagnostic[]>([]);
   const [ptyNonce, setPtyNonce] = createSignal(0);
+  const [ptyClearNonce, setPtyClearNonce] = createSignal(0);
+  const [tuiCapture, setTuiCapture] = createSignal(true);
+  const [ptySize, setPtySize] = createSignal<{ cols: number; rows: number }>({
+    cols: 80,
+    rows: 24,
+  });
 
   onMount(async () => {
     try {
@@ -541,14 +547,33 @@ export function App() {
               </div>
 
               <Show when={forgeTab() === "terminal" && workspaceRoot()}>
-                <button
-                  class="imperial-btn"
-                  onClick={() => setPtyNonce((n) => n + 1)}
-                  data-tip="Respawn interactive shell in workspace root"
-                >
-                  <RotateCw size={12} />
-                  Respawn
-                </button>
+                <div class="terminal-toolbar">
+                  <span class="term-spec-badge">
+                    xterm-256color • {ptySize().cols}×{ptySize().rows}
+                  </span>
+                  <button
+                    class={`imperial-btn ${tuiCapture() ? "active-toggle" : ""}`}
+                    onClick={() => setTuiCapture((v) => !v)}
+                    data-tip="TUI Capture Mode — Forwards Tab, Ctrl+*, Alt+*, and F1-F12 directly to running TUI apps (ir edit, ir pmon, vim)"
+                  >
+                    TUI Capture: {tuiCapture() ? "ON" : "OFF"}
+                  </button>
+                  <button
+                    class="imperial-btn"
+                    onClick={() => setPtyClearNonce((n) => n + 1)}
+                    data-tip="Clear terminal scrollback buffer"
+                  >
+                    Clear
+                  </button>
+                  <button
+                    class="imperial-btn"
+                    onClick={() => setPtyNonce((n) => n + 1)}
+                    data-tip="Respawn interactive shell in workspace root"
+                  >
+                    <RotateCw size={12} />
+                    Respawn
+                  </button>
+                </div>
               </Show>
             </div>
 
@@ -635,7 +660,13 @@ export function App() {
                     </div>
                   }
                 >
-                  <TerminalPanel cwd={workspaceRoot()} respawnNonce={ptyNonce()} />
+                  <TerminalPanel
+                    cwd={workspaceRoot()}
+                    respawnNonce={ptyNonce()}
+                    clearNonce={ptyClearNonce()}
+                    tuiCapture={tuiCapture()}
+                    onSizeChange={(cols, rows) => setPtySize({ cols, rows })}
+                  />
                 </Show>
               </Show>
             </div>

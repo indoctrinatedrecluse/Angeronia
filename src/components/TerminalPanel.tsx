@@ -1,12 +1,16 @@
-import { createEffect, onCleanup, onMount } from "solid-js";
+import { createEffect, createSignal, onCleanup, onMount } from "solid-js";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
+import { WebglAddon } from "@xterm/addon-webgl";
 import "@xterm/xterm/css/xterm.css";
 
 interface TerminalPanelProps {
   cwd: string;
   respawnNonce: number;
+  clearNonce?: number;
+  tuiCapture: boolean;
+  onSizeChange?: (cols: number, rows: number) => void;
 }
 
 export function TerminalPanel(props: TerminalPanelProps) {
@@ -14,12 +18,15 @@ export function TerminalPanel(props: TerminalPanelProps) {
   let term: Terminal | undefined;
   let fitAddon: FitAddon | undefined;
   let resizeObserver: ResizeObserver | undefined;
+  const [focused, setFocused] = createSignal(false);
   let lastCwd = "";
   let lastNonce = -1;
+  let lastClearNonce = -1;
 
   const spawnShell = async (cwd: string) => {
     if (!term || !fitAddon || !cwd) return;
     fitAddon.fit();
+    props.onSizeChange?.(term.cols, term.rows);
 
     const channel = new Channel<number[]>();
     channel.onmessage = (bytes) => {
@@ -43,28 +50,97 @@ export function TerminalPanel(props: TerminalPanelProps) {
 
     term = new Terminal({
       cursorBlink: true,
-      fontSize: 13,
+      cursorStyle: "block",
+      fontSize: 13.5,
+      lineHeight: 1.2,
+      scrollback: 5000,
+      allowProposedApi: true,
       fontFamily: "'JetBrains Mono', 'Fira Code', 'Cascadia Code', monospace",
       theme: {
         background: "#090610",
         foreground: "#f3ead8",
-        cursor: "#f5d061",
-        selectionBackground: "rgba(147, 51, 234, 0.35)",
+        cursor: "#f7d87c",
+        cursorAccent: "#090610",
+        selectionBackground: "rgba(147, 51, 234, 0.4)",
         black: "#140e22",
+        brightBlack: "#6d5d82",
         red: "#f87171",
+        brightRed: "#fca5a5",
         green: "#34d399",
-        yellow: "#f5d061",
+        brightGreen: "#6ee7b7",
+        yellow: "#e5b84b",
+        brightYellow: "#f7d87c",
         blue: "#60a5fa",
-        magenta: "#d977ff",
+        brightBlue: "#93c5fd",
+        magenta: "#c084fc",
+        brightMagenta: "#e879f9",
         cyan: "#38bdf8",
-        white: "#f3ead8",
+        brightCyan: "#7dd3fc",
+        white: "#e7dcc8",
+        brightWhite: "#fff8eb",
       },
     });
 
     fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
     term.open(hostRef);
+
+    try {
+      const webgl = new WebglAddon();
+      webgl.onContextLoss(() => webgl.dispose());
+      term.loadAddon(webgl);
+    } catch {
+      // Fallback to default canvas renderer if WebGL is unavailable
+    }
+
     fitAddon.fit();
+    props.onSizeChange?.(term.cols, term.rows);
+
+    // Intercept browser/WebView shortcuts so TUI apps (ir, vim, htop, etc.) receive them
+    term.attachCustomKeyEventHandler((ev: KeyboardEvent) => {
+      if (ev.type !== "keydown") return true;
+
+      // Allow Ctrl+Shift+C / Ctrl+Shift+V for terminal copy/paste
+      if (ev.ctrlKey && ev.shiftKey && ev.key.toLowerCase() === "c") {
+        const sel = term?.getSelection();
+        if (sel) navigator.clipboard?.writeText(sel).catch(() => {});
+        ev.preventDefault();
+        return false;
+      }
+      if (ev.ctrlKey && ev.shiftKey && ev.key.toLowerCase() === "v") {
+        navigator.clipboard
+          ?.readText()
+          .then((text) => {
+            if (text) invoke("pty_write", { data: text }).catch(() => {});
+          })
+          .catch(() => {});
+        ev.preventDefault();
+        return false;
+      }
+
+      if (!props.tuiCapture) return true;
+
+      const isFunctionKey = /^F([1-9]|1[0-2])$/.test(ev.key);
+      const isCtrlChord = ev.ctrlKey && !ev.shiftKey;
+      const isAltChord = ev.altKey;
+      const isTab = ev.key === "Tab";
+
+      if (isTab || isFunctionKey || isCtrlChord || isAltChord) {
+        // Prevent WebView2 / IDE focus-switching or browser shortcuts,
+        // while still returning `true` so xterm.js encodes and forwards the key to the PTY.
+        ev.preventDefault();
+        ev.stopPropagation();
+        return true;
+      }
+
+      return true;
+    });
+
+    const textarea = term.textarea;
+    const onFocus = () => setFocused(true);
+    const onBlur = () => setFocused(false);
+    textarea?.addEventListener("focus", onFocus);
+    textarea?.addEventListener("blur", onBlur);
 
     term.onData((data) => {
       invoke("pty_write", { data }).catch(() => {});
@@ -73,9 +149,15 @@ export function TerminalPanel(props: TerminalPanelProps) {
     resizeObserver = new ResizeObserver(() => {
       if (!fitAddon || !term) return;
       fitAddon.fit();
+      props.onSizeChange?.(term.cols, term.rows);
       invoke("pty_resize", { cols: term.cols, rows: term.rows }).catch(() => {});
     });
     resizeObserver.observe(hostRef);
+
+    onCleanup(() => {
+      textarea?.removeEventListener("focus", onFocus);
+      textarea?.removeEventListener("blur", onBlur);
+    });
   });
 
   createEffect(() => {
@@ -90,10 +172,27 @@ export function TerminalPanel(props: TerminalPanelProps) {
     }
   });
 
+  createEffect(() => {
+    const clearNonce = props.clearNonce ?? 0;
+    if (clearNonce !== lastClearNonce) {
+      lastClearNonce = clearNonce;
+      if (clearNonce > 0) {
+        term?.clear();
+      }
+    }
+  });
+
   onCleanup(() => {
     resizeObserver?.disconnect();
     term?.dispose();
   });
 
-  return <div class="terminal-host" ref={hostRef} />;
+  return (
+    <div
+      class={`terminal-bezel ${focused() ? "focused" : ""}`}
+      onClick={() => term?.focus()}
+    >
+      <div class="terminal-host" ref={hostRef} />
+    </div>
+  );
 }

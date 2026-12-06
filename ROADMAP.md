@@ -14,8 +14,8 @@
 ---
 
 ## ⚒️ Phase 2 — The Forge (Unified Build, Run & Terminal)
-- [ ] **Unified Run / Build Pipeline** — one-click `cargo check`, `build`, `run`, `test`, and `clippy` with structured `--message-format=json` diagnostics
-- [ ] **Embedded Interactive Terminal** — `xterm.js` (WebGL) backed by `portable-pty` for interactive CLI programs and Cargo workflows
+- [x] **Unified Run / Build Pipeline** — one-click `cargo check`, `build`, `run`, `test`, and `clippy` with structured `--message-format=json` diagnostics
+- [x] **Embedded Interactive Terminal** — `xterm.js` (WebGL) backed by `portable-pty` with `xterm-256color` / `truecolor` and TUI key-passthrough for interactive CLI/TUI apps (`ir`, `vim`, `ratatui`, etc.)
 - [ ] **Target & Profile Selector** — switch seamlessly between `debug`, `release`, targets (native, `wasm32-unknown-unknown`, embedded), and workspace binaries
 
 ---

@@ -47,6 +47,9 @@ impl PtyManager {
         let shell = default_shell();
         let mut cmd = CommandBuilder::new(shell);
         cmd.cwd(cwd);
+        cmd.env("TERM", "xterm-256color");
+        cmd.env("COLORTERM", "truecolor");
+        cmd.env("LANG", "en_US.UTF-8");
 
         let child = pair
             .slave

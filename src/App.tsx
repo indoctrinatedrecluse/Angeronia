@@ -1,7 +1,6 @@
 import { createSignal, onMount, Show } from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
 import {
-  Flame,
   Sparkles,
   Package,
   ScrollText,
@@ -10,6 +9,7 @@ import {
   FileCode2,
   ShieldCheck,
 } from "lucide-solid";
+import angeroniaIcon from "./assets/angeronia-icon.png";
 import { CodeEditor } from "./components/CodeEditor";
 import "./App.css";
 
@@ -76,7 +76,7 @@ export function App() {
       <header class="imperial-header">
         <div class="crest-group">
           <div class="crest-emblem">
-            <Flame size={18} />
+            <img src={angeroniaIcon} alt="Angeronia Crest" class="crest-icon-img" />
           </div>
           <div>
             <div class="crest-title">{status().app_name}</div>

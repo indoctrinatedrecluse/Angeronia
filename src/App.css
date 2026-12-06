@@ -60,13 +60,21 @@ body,
 .crest-emblem {
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   border-radius: 8px;
+  overflow: hidden;
   background: linear-gradient(135deg, var(--tyrian), var(--crimson));
   border: 1px solid var(--gold);
   box-shadow: 0 0 14px var(--tyrian-glow);
   color: var(--gold-bright);
+}
+
+.crest-icon-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .crest-title {

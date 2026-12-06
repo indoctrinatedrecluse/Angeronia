@@ -1,0 +1,25 @@
+use serde::Serialize;
+
+/// High-level status of the Angeronia Sanctum engine.
+#[derive(Debug, Clone, Serialize)]
+pub struct SanctumStatus {
+    pub app_name: &'static str,
+    pub motto: &'static str,
+    pub rust_edition: &'static str,
+    pub modules: Vec<&'static str>,
+}
+
+/// Returns the current Sanctum engine status for the frontend shell.
+pub fn get_sanctum_status() -> SanctumStatus {
+    SanctumStatus {
+        app_name: "Angeronia",
+        motto: "Silentium et Ferrum — Secrets of Rust Revealed",
+        rust_edition: "2024",
+        modules: vec![
+            "Scriptorium (Editor)",
+            "The Oracle (Live Snippets)",
+            "The Forum (Crates Browser)",
+            "The Forge (Build & PTY)",
+        ],
+    }
+}

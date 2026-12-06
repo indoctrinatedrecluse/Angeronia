@@ -168,7 +168,11 @@ export function App() {
   const [selectedBin, setSelectedBin] = createSignal<string>("");
   const [targetTriple, setTargetTriple] = createSignal<string>("native");
   const [releaseMode, setReleaseMode] = createSignal(false);
-  const [cinematicBg, setCinematicBg] = createSignal(true);
+  // Default to Still backdrop; toggleable to Cinematic video loop
+  const [cinematicBg, setCinematicBg] = createSignal(false);
+  const [stillReady, setStillReady] = createSignal(true);
+  const [videoReady, setVideoReady] = createSignal(true);
+  let backdropVideoRef: HTMLVideoElement | undefined;
 
   const [tabs, setTabs] = createSignal<OpenTab[]>([]);
   const [activeTabPath, setActiveTabPath] = createSignal<string | null>(null);
@@ -254,7 +258,7 @@ export function App() {
       });
 
       const saved = await invoke<PersistedSession>("session_load");
-      setCinematicBg(saved.cinematic_bg ?? true);
+      setCinematicBg(saved.cinematic_bg ?? false);
       if (saved.last_workspace) {
         await loadWorkspace(saved.last_workspace);
         for (const p of saved.open_tabs ?? []) {
@@ -282,8 +286,18 @@ export function App() {
         setRightPillar("search");
       }
     };
+    const onVisibility = () => {
+      if (!backdropVideoRef) return;
+      if (document.hidden) {
+        backdropVideoRef.pause();
+      } else if (cinematicBg() && videoReady()) {
+        backdropVideoRef.play().catch(() => {});
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("keydown", onGlobalKey);
     onCleanup(() => {
+      document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("keydown", onGlobalKey);
       unlistenFs?.();
     });
@@ -751,9 +765,33 @@ export function App() {
 
   return (
     <div class={`imperial-shell ${cinematicBg() ? "cinematic-bg" : "still-bg"}`}>
-      <Show when={cinematicBg()}>
-        <div class="imperial-aurora-layer" aria-hidden="true" />
-      </Show>
+      {/* Full-Window Backdrop Layer (Still default, Cinematic Google Flow video, or Aurora fallback) */}
+      <div class="imperial-backdrop-layer" aria-hidden="true">
+        <Show when={!cinematicBg() && stillReady()}>
+          <img
+            src="/backdrop/angeronia-still.png"
+            alt=""
+            class="imperial-backdrop-media"
+            onError={() => setStillReady(false)}
+          />
+        </Show>
+        <Show when={cinematicBg() && videoReady()}>
+          <video
+            ref={backdropVideoRef}
+            src="/backdrop/angeronia-flow.mp4"
+            class="imperial-backdrop-media"
+            autoplay
+            loop
+            muted
+            playsinline
+            onError={() => setVideoReady(false)}
+          />
+        </Show>
+        <div
+          class={`imperial-aurora-layer ${cinematicBg() ? "animated" : ""}`}
+        />
+        <div class="imperial-backdrop-scrim" />
+      </div>
 
       <CommandPalette
         open={paletteOpen()}

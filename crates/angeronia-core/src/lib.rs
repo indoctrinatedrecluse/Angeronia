@@ -10,6 +10,7 @@ pub mod pantheon;
 pub mod pty;
 pub mod rust_tools;
 pub mod search;
+pub mod studio;
 
 use serde::Serialize;
 

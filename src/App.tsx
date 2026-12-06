@@ -36,6 +36,7 @@ import {
   FilePlus2,
   FolderPlus,
   Command as CommandIcon,
+  Wrench,
 } from "lucide-solid";
 import angeroniaIcon from "./assets/angeronia-icon.png";
 import {
@@ -62,6 +63,7 @@ import {
 import { SearchPanel } from "./components/SearchPanel";
 import { GitStudioPanel } from "./components/GitStudioPanel";
 import { RustToolsPanel } from "./components/RustToolsPanel";
+import { StudioToolsPanel } from "./components/StudioToolsPanel";
 import "./App.css";
 
 interface SanctumStatus {
@@ -149,6 +151,7 @@ type RightPillar =
   | "search"
   | "tribunal"
   | "rusttools"
+  | "studio"
   | "logs";
 
 export function App() {
@@ -735,6 +738,7 @@ export function App() {
     { id: "search", label: "Pillar: Global Search & Replace", shortcut: "Ctrl+Shift+F", run: () => setRightPillar("search") },
     { id: "tribunal", label: "Pillar: The Tribunal (DAP Debugger)", run: () => setRightPillar("tribunal") },
     { id: "rusttools", label: "Pillar: Deep Rust Tooling", run: () => setRightPillar("rusttools") },
+    { id: "studio", label: "Pillar: IDE Studio Tools (Courier, Alchemist, Tablet)", run: () => setRightPillar("studio") },
     {
       id: "backdrop",
       label: "Toggle Cinematic / Still Backdrop",
@@ -773,142 +777,148 @@ export function App() {
         </div>
 
         <div class="header-actions">
-          <button
-            class="imperial-btn"
-            onClick={() => {
-              setPaletteMode("commands");
-              setPaletteOpen(true);
-            }}
-            data-tip="Command Palette (Ctrl+Shift+P) — Quick Open (Ctrl+P)"
-          >
-            <CommandIcon size={14} />
-          </button>
+          <div class="header-group">
+            <button
+              class="imperial-btn"
+              onClick={handleOpenFolder}
+              data-tip="Open Sanctum — Select any local Rust/Cargo project folder"
+            >
+              <FolderOpen size={14} />
+              Open
+            </button>
 
-          <button
-            class="imperial-btn"
-            onClick={handleOpenFolder}
-            data-tip="Open Sanctum — Select any local Rust/Cargo project folder"
-          >
-            <FolderOpen size={14} />
-            Open
-          </button>
+            <button
+              class="imperial-btn"
+              disabled={!activeTab() || activeTab()!.content === activeTab()!.savedContent}
+              onClick={saveActiveTab}
+              data-tip="Seal Scroll (Ctrl+S) — Save active file changes to disk"
+            >
+              <Save size={14} />
+              Save
+            </button>
+          </div>
 
-          <button
-            class="imperial-btn"
-            disabled={!activeTab() || activeTab()!.content === activeTab()!.savedContent}
-            onClick={saveActiveTab}
-            data-tip="Seal Scroll (Ctrl+S) — Save active file changes to disk"
-          >
-            <Save size={14} />
-            Save
-          </button>
+          <div class="header-group forge-pill-group">
+            <Show when={(cargoInfo()?.binaries.length ?? 0) > 1}>
+              <select
+                class="imperial-select"
+                value={selectedBin()}
+                onChange={(e) => setSelectedBin(e.currentTarget.value)}
+                data-tip="Select target binary crate for Cargo build & run"
+              >
+                <For each={cargoInfo()?.binaries ?? []}>
+                  {(bin) => <option value={bin}>{bin}</option>}
+                </For>
+              </select>
+            </Show>
 
-          <Show when={(cargoInfo()?.binaries.length ?? 0) > 1}>
             <select
               class="imperial-select"
-              value={selectedBin()}
-              onChange={(e) => setSelectedBin(e.currentTarget.value)}
-              data-tip="Select target binary crate for Cargo build & run"
+              value={targetTriple()}
+              onChange={(e) => setTargetTriple(e.currentTarget.value)}
+              data-tip="Target architecture for Cargo build/check"
             >
-              <For each={cargoInfo()?.binaries ?? []}>
-                {(bin) => <option value={bin}>{bin}</option>}
-              </For>
+              <option value="native">native</option>
+              <option value="wasm32-unknown-unknown">wasm32</option>
             </select>
-          </Show>
 
-          <select
-            class="imperial-select"
-            value={targetTriple()}
-            onChange={(e) => setTargetTriple(e.currentTarget.value)}
-            data-tip="Target architecture for Cargo build/check"
-          >
-            <option value="native">native</option>
-            <option value="wasm32-unknown-unknown">wasm32</option>
-          </select>
-
-          <button
-            class={`imperial-btn ${releaseMode() ? "active-toggle" : ""}`}
-            onClick={() => setReleaseMode((r) => !r)}
-            data-tip="Toggle Debug vs --release optimization profile"
-          >
-            {releaseMode() ? "Release" : "Debug"}
-          </button>
-
-          <button
-            class={`imperial-btn ${cinematicBg() ? "active-toggle" : ""}`}
-            onClick={() => {
-              setCinematicBg((v) => !v);
-              persistSession();
-            }}
-            data-tip="Backdrop Mode — Switch between Cinematic Animated Aura and Still Focus Background"
-          >
-            <Film size={13} />
-            {cinematicBg() ? "Cinematic" : "Still"}
-          </button>
-
-          <button
-            class="imperial-btn"
-            disabled={!workspaceRoot() || forgeRunning()}
-            onClick={() => triggerForge("check")}
-            data-tip="Augury (cargo check) — Fast type & borrow-checker verification"
-          >
-            <CheckCircle2 size={14} />
-            Check
-          </button>
-
-          <button
-            class="imperial-btn"
-            disabled={!workspaceRoot() || forgeRunning()}
-            onClick={() => triggerForge("clippy")}
-            data-tip="Censor (cargo clippy) — Run Rust lints & idiomatic checks"
-          >
-            <Sparkles size={14} />
-            Clippy
-          </button>
-
-          <button
-            class="imperial-btn"
-            disabled={!workspaceRoot() || forgeRunning()}
-            onClick={() => triggerForge("test")}
-            data-tip="Trial (cargo test) — Execute unit & integration tests"
-          >
-            <FlaskConical size={14} />
-            Test
-          </button>
-
-          <button
-            class="imperial-btn"
-            disabled={!workspaceRoot() || forgeRunning()}
-            onClick={() => triggerForge("build")}
-            data-tip="The Forge (cargo build) — Compile workspace artifacts"
-          >
-            <Hammer size={14} />
-            Build
-          </button>
-
-          <Show
-            when={!forgeRunning()}
-            fallback={
-              <button
-                class="imperial-btn danger"
-                onClick={stopForge}
-                data-tip="Halt The Forge — Terminate active Cargo process"
-              >
-                <Square size={14} />
-                Stop
-              </button>
-            }
-          >
             <button
-              class="imperial-btn primary"
-              disabled={!workspaceRoot()}
-              onClick={() => triggerForge("run")}
-              data-tip="Ignite (cargo run) — Compile and execute the active binary"
+              class={`imperial-btn ${releaseMode() ? "active-toggle" : ""}`}
+              onClick={() => setReleaseMode((r) => !r)}
+              data-tip="Toggle Debug vs --release optimization profile"
             >
-              <Play size={14} />
-              Run
+              {releaseMode() ? "Release" : "Debug"}
             </button>
-          </Show>
+
+            <button
+              class="imperial-btn"
+              disabled={!workspaceRoot() || forgeRunning()}
+              onClick={() => triggerForge("check")}
+              data-tip="Augury (cargo check) — Fast type & borrow-checker verification"
+            >
+              <CheckCircle2 size={14} />
+              Check
+            </button>
+
+            <button
+              class="imperial-btn"
+              disabled={!workspaceRoot() || forgeRunning()}
+              onClick={() => triggerForge("clippy")}
+              data-tip="Censor (cargo clippy) — Run Rust lints & idiomatic checks"
+            >
+              <Sparkles size={14} />
+              Clippy
+            </button>
+
+            <button
+              class="imperial-btn"
+              disabled={!workspaceRoot() || forgeRunning()}
+              onClick={() => triggerForge("test")}
+              data-tip="Trial (cargo test) — Execute unit & integration tests"
+            >
+              <FlaskConical size={14} />
+              Test
+            </button>
+
+            <button
+              class="imperial-btn"
+              disabled={!workspaceRoot() || forgeRunning()}
+              onClick={() => triggerForge("build")}
+              data-tip="The Forge (cargo build) — Compile workspace artifacts"
+            >
+              <Hammer size={14} />
+              Build
+            </button>
+
+            <Show
+              when={!forgeRunning()}
+              fallback={
+                <button
+                  class="imperial-btn danger"
+                  onClick={stopForge}
+                  data-tip="Halt The Forge — Terminate active Cargo process"
+                >
+                  <Square size={14} />
+                  Stop
+                </button>
+              }
+            >
+              <button
+                class="imperial-btn primary"
+                disabled={!workspaceRoot()}
+                onClick={() => triggerForge("run")}
+                data-tip="Ignite (cargo run) — Compile and execute the active binary"
+              >
+                <Play size={14} />
+                Run
+              </button>
+            </Show>
+          </div>
+
+          <div class="header-group">
+            <button
+              class="imperial-btn"
+              onClick={() => {
+                setPaletteMode("commands");
+                setPaletteOpen(true);
+              }}
+              data-tip="Command Palette (Ctrl+Shift+P) — Quick Open (Ctrl+P)"
+            >
+              <CommandIcon size={14} />
+            </button>
+
+            <button
+              class={`imperial-btn ${cinematicBg() ? "active-toggle" : ""}`}
+              onClick={() => {
+                setCinematicBg((v) => !v);
+                persistSession();
+              }}
+              data-tip="Backdrop Mode — Switch between Cinematic Animated Aura and Still Focus Background"
+            >
+              <Film size={13} />
+              {cinematicBg() ? "Cinematic" : "Still"}
+            </button>
+          </div>
         </div>
       </header>
 
@@ -944,6 +954,7 @@ export function App() {
           >
             <GitBranch size={19} />
           </button>
+          <div class="pillar-divider" />
           <button
             class={`pillar-tab ${rightPillar() === "search" ? "active" : ""}`}
             onClick={() => setRightPillar("search")}
@@ -964,6 +975,13 @@ export function App() {
             data-tip="Deep Rust — Macro Expand, Trait/Unsafe Audit, Security & Bench"
           >
             <Microscope size={19} />
+          </button>
+          <button
+            class={`pillar-tab ${rightPillar() === "studio" ? "active" : ""}`}
+            onClick={() => setRightPillar("studio")}
+            data-tip="IDE Studios — Courier REST Client, Alchemist Workbench & Tablet Notes"
+          >
+            <Wrench size={19} />
           </button>
           <button
             class={`pillar-tab ${rightPillar() === "logs" ? "active" : ""}`}
@@ -1308,7 +1326,9 @@ export function App() {
                           ? "🐞 The Tribunal — Debugger"
                           : rightPillar() === "rusttools"
                             ? "🔬 Deep Rust Tooling"
-                            : "🛡️ Sanctum Logs"}
+                            : rightPillar() === "studio"
+                              ? "🛠️ IDE Studio Extensions"
+                              : "🛡️ Sanctum Logs"}
             </span>
           </div>
 
@@ -1383,6 +1403,10 @@ export function App() {
                 isRustFile={Boolean(activeTab()?.path.endsWith(".rs"))}
                 onJumpToLine={(ln) => jumpInActiveFile(ln)}
               />
+            </Show>
+
+            <Show when={rightPillar() === "studio"}>
+              <StudioToolsPanel />
             </Show>
 
             <Show when={rightPillar() === "logs"}>

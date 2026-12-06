@@ -1165,3 +1165,201 @@ body,
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Consolidated Sectionized Header & Rail */
+.header-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.forge-pill-group {
+  padding: 3px 6px;
+  border-radius: 8px;
+  border: 1px solid rgba(229, 184, 75, 0.22);
+  background: rgba(10, 6, 18, 0.72);
+}
+
+.pillar-divider {
+  width: 28px;
+  height: 1px;
+  margin: 2px 0;
+  background: var(--gold-dim);
+}
+
+/* Crisp Oracle Function List */
+.oracle-section-card {
+  padding: 10px;
+}
+
+.oracle-section-title,
+.oracle-collapse-head {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  border: none;
+  background: transparent;
+  font-family: "Cinzel", "Georgia", serif;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--gold-bright);
+  margin-bottom: 6px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.oracle-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.oracle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 7px;
+  border-radius: 7px;
+  border: 1px solid rgba(229, 184, 75, 0.14);
+  background: rgba(9, 6, 16, 0.72);
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.oracle-row:hover,
+.oracle-row.selected {
+  border-color: var(--gold-dim);
+  background: rgba(107, 33, 168, 0.22);
+}
+
+.oracle-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border: none;
+  background: transparent;
+  color: var(--parchment);
+  cursor: pointer;
+  text-align: left;
+}
+
+.oracle-pill {
+  flex-shrink: 0;
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 2px 5px;
+  border-radius: 4px;
+  letter-spacing: 0.05em;
+}
+
+.oracle-pill.main {
+  background: rgba(159, 18, 57, 0.45);
+  color: #fecdd3;
+  border: 1px solid rgba(244, 63, 94, 0.4);
+}
+
+.oracle-pill.test {
+  background: rgba(52, 211, 153, 0.2);
+  color: #a7f3d0;
+  border: 1px solid rgba(52, 211, 153, 0.35);
+}
+
+.oracle-pill.function {
+  background: rgba(229, 184, 75, 0.14);
+  color: var(--gold-bright);
+  border: 1px solid var(--gold-dim);
+}
+
+.oracle-row-name {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.oracle-row-lines {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  color: var(--parchment-muted);
+}
+
+.oracle-row-actions {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.oracle-run-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--gold-dim);
+  background: linear-gradient(135deg, rgba(126, 34, 206, 0.65), rgba(159, 18, 57, 0.55));
+  color: #fff8e6;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.oracle-run-btn:hover:not(:disabled) {
+  border-color: var(--gold-bright);
+}
+
+/* Studio Segmented Control & Textareas */
+.segmented-bar {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 4px;
+  border-radius: 8px;
+  background: rgba(10, 6, 18, 0.85);
+  border: 1px solid var(--gold-dim);
+}
+
+.seg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--parchment-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.seg-btn.active {
+  background: linear-gradient(135deg, rgba(107, 33, 168, 0.5), rgba(159, 18, 57, 0.4));
+  color: var(--gold-bright);
+  border: 1px solid var(--gold-dim);
+}
+
+.imperial-textarea {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--gold-dim);
+  background: #0c0815;
+  color: var(--parchment);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  resize: vertical;
+  outline: none;
+}
+
+.imperial-textarea:focus {
+  border-color: var(--gold);
+}

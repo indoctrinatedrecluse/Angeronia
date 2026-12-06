@@ -34,6 +34,9 @@ use angeronia_core::rust_tools::{
     run_cargo_bench, run_cargo_expand,
 };
 use angeronia_core::search::{ReplaceReport, SearchMatch, replace_in_workspace, search_workspace};
+use angeronia_core::studio::{
+    CourierRequest, CourierResponse, format_structured_text, send_courier_request,
+};
 use angeronia_core::{SanctumStatus, get_sanctum_status};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -562,6 +565,18 @@ async fn rust_cargo_bench(root: String) -> ToolCommandReport {
     run_cargo_bench(&PathBuf::from(root)).await
 }
 
+// --- Studio Extensions (Courier HTTP, Alchemist JSON/TOML) ---
+
+#[tauri::command]
+async fn studio_courier_send(req: CourierRequest) -> Result<CourierResponse, String> {
+    send_courier_request(req).await
+}
+
+#[tauri::command]
+fn studio_format_text(kind: String, input: String, minify: bool) -> Result<String, String> {
+    format_structured_text(&kind, &input, minify)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     install_panic_hook();
@@ -644,7 +659,9 @@ pub fn run() {
             rust_analyze_structure,
             rust_cargo_expand,
             rust_cargo_audit,
-            rust_cargo_bench
+            rust_cargo_bench,
+            studio_courier_send,
+            studio_format_text
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

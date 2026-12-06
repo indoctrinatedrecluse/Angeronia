@@ -181,7 +181,7 @@ const imperialRomanTheme = EditorView.theme(
   {
     "&": {
       height: "100%",
-      backgroundColor: "rgba(11, 8, 18, 0.78)",
+      backgroundColor: "rgba(10, 7, 17, 0.64)",
       color: "#f3ead8",
       fontSize: "14px",
       fontFamily: "'JetBrains Mono', 'Fira Code', 'Cascadia Code', monospace",
@@ -199,7 +199,7 @@ const imperialRomanTheme = EditorView.theme(
         backgroundColor: "rgba(147, 51, 234, 0.35)",
       },
     ".cm-gutters": {
-      backgroundColor: "rgba(8, 5, 14, 0.84)",
+      backgroundColor: "rgba(8, 5, 14, 0.72)",
       color: "#7c6b8e",
       borderRight: "1px solid rgba(229, 184, 75, 0.22)",
       paddingRight: "6px",

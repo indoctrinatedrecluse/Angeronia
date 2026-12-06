@@ -42,7 +42,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::ipc::Channel;
-use tauri::{Emitter, State};
+use tauri::{Emitter, Manager, RunEvent, State};
 use tokio::sync::Mutex;
 
 struct AppState {
@@ -122,17 +122,29 @@ async fn stop_forge(state: State<'_, AppState>) -> Result<bool, String> {
 
 #[tauri::command]
 fn pty_spawn(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     cwd: String,
     cols: u16,
     rows: u16,
     on_data: Channel<Vec<u8>>,
 ) -> Result<(), String> {
-    state
-        .pty
-        .spawn(&PathBuf::from(cwd), cols, rows, move |bytes| {
+    state.pty.spawn(
+        &PathBuf::from(cwd),
+        cols,
+        rows,
+        move |bytes| {
             let _ = on_data.send(bytes);
-        })
+        },
+        move || {
+            let _ = app.emit("pty:exited", ());
+        },
+    )
+}
+
+#[tauri::command]
+fn pty_kill(state: State<'_, AppState>) {
+    state.pty.kill();
 }
 
 #[tauri::command]
@@ -604,6 +616,7 @@ pub fn run() {
             run_forge,
             stop_forge,
             pty_spawn,
+            pty_kill,
             pty_write,
             pty_resize,
             oracle_extract_snippets,
@@ -663,6 +676,17 @@ pub fn run() {
             studio_courier_send,
             studio_format_text
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app_handle, event| {
+            if matches!(event, RunEvent::ExitRequested { .. } | RunEvent::Exit) {
+                let state = app_handle.state::<AppState>();
+                state.pty.kill();
+                tauri::async_runtime::block_on(async {
+                    let _ = stop_cargo_process(&state.active_cargo_pid).await;
+                    state.lsp.stop().await;
+                    state.dap.stop().await;
+                });
+            }
+        });
 }

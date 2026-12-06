@@ -1409,3 +1409,230 @@ body,
 .imperial-textarea:focus {
   border-color: var(--gold);
 }
+
+/* Menu Bar */
+.imperial-menubar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 1px;
+}
+
+.menu-wrapper {
+  position: relative;
+}
+
+.menu-trigger {
+  padding: 2px 8px;
+  border-radius: 4px;
+  border: none;
+  background: transparent;
+  color: var(--parchment-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.menu-trigger:hover,
+.menu-trigger.open {
+  background: rgba(229, 184, 75, 0.16);
+  color: var(--gold-bright);
+}
+
+.menu-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 230px;
+  padding: 5px;
+  border-radius: 8px;
+  background: linear-gradient(180deg, #1b112c, #0f0919);
+  border: 1px solid var(--gold);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.82);
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--parchment);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menu-item:hover {
+  background: rgba(107, 33, 168, 0.35);
+  color: var(--gold-bright);
+}
+
+.menu-shortcut {
+  font-size: 10.5px;
+  color: var(--parchment-muted);
+}
+
+.menu-divider {
+  height: 1px;
+  margin: 3px 6px;
+  background: var(--gold-dim);
+}
+
+/* Categorized Command Palette */
+.palette-group {
+  margin-bottom: 4px;
+}
+
+.palette-category {
+  padding: 4px 10px 2px;
+  font-family: "Cinzel", "Georgia", serif;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--gold);
+}
+
+/* Help & Confirm Modals */
+.help-modal {
+  width: min(700px, 92vw);
+  max-height: 82vh;
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #1a102b, #0e0918);
+  border: 1px solid var(--gold);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.88), 0 0 28px var(--tyrian-glow);
+  overflow: hidden;
+}
+
+.help-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--gold-dim);
+  background: rgba(10, 6, 18, 0.75);
+}
+
+.help-modal-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: "Cinzel", "Georgia", serif;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--gold-bright);
+}
+
+.help-modal-body {
+  padding: 16px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.about-hero {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.about-crest {
+  width: 56px;
+  height: 56px;
+  border-radius: 12px;
+  border: 1px solid var(--gold);
+  box-shadow: 0 0 18px var(--tyrian-glow);
+}
+
+.doc-list {
+  margin-top: 6px;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--parchment-muted);
+}
+
+.confirm-modal {
+  width: min(420px, 90vw);
+  padding: 20px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #1a102b, #0e0918);
+  border: 1px solid var(--gold);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.85);
+}
+
+.confirm-modal h3 {
+  font-family: "Cinzel", "Georgia", serif;
+  color: var(--gold-bright);
+  margin-bottom: 8px;
+}
+
+.confirm-modal p {
+  font-size: 13px;
+  color: var(--parchment-muted);
+  margin-bottom: 14px;
+}
+
+/* Custom Roman Window Controls */
+.win-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 4px;
+}
+
+.win-btn {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  border: 1px solid var(--gold-dim);
+  background: rgba(18, 12, 30, 0.85);
+  color: var(--gold-bright);
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.win-btn:hover {
+  border-color: var(--gold);
+  background: rgba(107, 33, 168, 0.45);
+}
+
+.win-btn.close:hover {
+  border-color: var(--danger);
+  background: rgba(159, 18, 57, 0.75);
+  color: #fff;
+}
+
+/* Terminal Exit Overlay */
+.terminal-bezel {
+  position: relative;
+}
+
+.terminal-closed-overlay {
+  position: absolute;
+  inset: 6px;
+  border-radius: 6px;
+  background: rgba(9, 6, 16, 0.82);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  font-size: 12.5px;
+  color: var(--parchment-muted);
+}

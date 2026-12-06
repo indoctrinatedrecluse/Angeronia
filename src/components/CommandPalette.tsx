@@ -3,6 +3,7 @@ import { FileCode2, Terminal } from "lucide-solid";
 
 export interface PaletteCommand {
   id: string;
+  category: string;
   label: string;
   shortcut?: string;
   run: () => void;
@@ -39,7 +40,27 @@ export function CommandPalette(props: CommandPaletteProps) {
   const filteredCommands = () => {
     const q = query().trim().toLowerCase();
     if (!q) return props.commands;
-    return props.commands.filter((c) => c.label.toLowerCase().includes(q));
+    return props.commands.filter(
+      (c) =>
+        c.label.toLowerCase().includes(q) ||
+        c.category.toLowerCase().includes(q) ||
+        (c.shortcut?.toLowerCase().includes(q) ?? false)
+    );
+  };
+
+  const groupedCommands = () => {
+    const groups: { category: string; items: { cmd: PaletteCommand; flatIdx: number }[] }[] = [];
+    const map = new Map<string, { cmd: PaletteCommand; flatIdx: number }[]>();
+    filteredCommands().forEach((cmd, flatIdx) => {
+      let arr = map.get(cmd.category);
+      if (!arr) {
+        arr = [];
+        map.set(cmd.category, arr);
+        groups.push({ category: cmd.category, items: arr });
+      }
+      arr.push({ cmd, flatIdx });
+    });
+    return groups;
   };
 
   const filteredFiles = () => {
@@ -103,30 +124,37 @@ export function CommandPalette(props: CommandPaletteProps) {
             onKeyDown={onKeyDown}
             placeholder={
               props.mode === "commands"
-                ? "Type an Imperial command (Ctrl+Shift+P)..."
+                ? "Search all commands by category or name (Ctrl+Shift+P)..."
                 : "Quick Open file in Sanctum (Ctrl+P)..."
             }
           />
           <div class="palette-list">
             <Show when={props.mode === "commands"}>
-              <For each={filteredCommands()}>
-                {(cmd, idx) => (
-                  <button
-                    type="button"
-                    class={`palette-item ${idx() === selectedIdx() ? "selected" : ""}`}
-                    onClick={() => {
-                      props.onClose();
-                      cmd.run();
-                    }}
-                  >
-                    <span class="palette-item-left">
-                      <Terminal size={13} />
-                      <span>{cmd.label}</span>
-                    </span>
-                    <Show when={cmd.shortcut}>
-                      <span class="gold-badge">{cmd.shortcut}</span>
-                    </Show>
-                  </button>
+              <For each={groupedCommands()}>
+                {(grp) => (
+                  <div class="palette-group">
+                    <div class="palette-category">{grp.category}</div>
+                    <For each={grp.items}>
+                      {({ cmd, flatIdx }) => (
+                        <button
+                          type="button"
+                          class={`palette-item ${flatIdx === selectedIdx() ? "selected" : ""}`}
+                          onClick={() => {
+                            props.onClose();
+                            cmd.run();
+                          }}
+                        >
+                          <span class="palette-item-left">
+                            <Terminal size={13} />
+                            <span>{cmd.label}</span>
+                          </span>
+                          <Show when={cmd.shortcut}>
+                            <span class="gold-badge">{cmd.shortcut}</span>
+                          </Show>
+                        </button>
+                      )}
+                    </For>
+                  </div>
                 )}
               </For>
             </Show>

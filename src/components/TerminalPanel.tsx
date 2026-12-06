@@ -1,5 +1,6 @@
-import { createEffect, createSignal, onCleanup, onMount } from "solid-js";
+import { createEffect, createSignal, onCleanup, onMount, Show } from "solid-js";
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
@@ -11,6 +12,7 @@ interface TerminalPanelProps {
   clearNonce?: number;
   tuiCapture: boolean;
   onSizeChange?: (cols: number, rows: number) => void;
+  onRespawnRequest?: () => void;
 }
 
 export function TerminalPanel(props: TerminalPanelProps) {
@@ -19,12 +21,14 @@ export function TerminalPanel(props: TerminalPanelProps) {
   let fitAddon: FitAddon | undefined;
   let resizeObserver: ResizeObserver | undefined;
   const [focused, setFocused] = createSignal(false);
+  const [exited, setExited] = createSignal(false);
   let lastCwd = "";
   let lastNonce = -1;
   let lastClearNonce = -1;
 
   const spawnShell = async (cwd: string) => {
     if (!term || !fitAddon || !cwd) return;
+    setExited(false);
     fitAddon.fit();
     props.onSizeChange?.(term.cols, term.rows);
 
@@ -41,11 +45,12 @@ export function TerminalPanel(props: TerminalPanelProps) {
         onData: channel,
       });
     } catch (err) {
+      setExited(true);
       term.writeln(`\r\n\x1b[31m[The Forge PTY Error] ${String(err)}\x1b[0m`);
     }
   };
 
-  onMount(() => {
+  onMount(async () => {
     if (!hostRef) return;
 
     term = new Terminal({
@@ -90,17 +95,15 @@ export function TerminalPanel(props: TerminalPanelProps) {
       webgl.onContextLoss(() => webgl.dispose());
       term.loadAddon(webgl);
     } catch {
-      // Fallback to default canvas renderer if WebGL is unavailable
+      // Fallback to canvas renderer
     }
 
     fitAddon.fit();
     props.onSizeChange?.(term.cols, term.rows);
 
-    // Intercept browser/WebView shortcuts so TUI apps (ir, vim, htop, etc.) receive them
     term.attachCustomKeyEventHandler((ev: KeyboardEvent) => {
       if (ev.type !== "keydown") return true;
 
-      // Allow Ctrl+Shift+C / Ctrl+Shift+V for terminal copy/paste
       if (ev.ctrlKey && ev.shiftKey && ev.key.toLowerCase() === "c") {
         const sel = term?.getSelection();
         if (sel) navigator.clipboard?.writeText(sel).catch(() => {});
@@ -126,8 +129,6 @@ export function TerminalPanel(props: TerminalPanelProps) {
       const isTab = ev.key === "Tab";
 
       if (isTab || isFunctionKey || isCtrlChord || isAltChord) {
-        // Prevent WebView2 / IDE focus-switching or browser shortcuts,
-        // while still returning `true` so xterm.js encodes and forwards the key to the PTY.
         ev.preventDefault();
         ev.stopPropagation();
         return true;
@@ -143,7 +144,9 @@ export function TerminalPanel(props: TerminalPanelProps) {
     textarea?.addEventListener("blur", onBlur);
 
     term.onData((data) => {
-      invoke("pty_write", { data }).catch(() => {});
+      if (!exited()) {
+        invoke("pty_write", { data }).catch(() => {});
+      }
     });
 
     resizeObserver = new ResizeObserver(() => {
@@ -154,7 +157,18 @@ export function TerminalPanel(props: TerminalPanelProps) {
     });
     resizeObserver.observe(hostRef);
 
+    let unlistenExit: UnlistenFn | undefined;
+    try {
+      unlistenExit = await listen("pty:exited", () => {
+        setExited(true);
+        term?.writeln("\r\n\x1b[33m[The Forge PTY exited cleanly]\x1b[0m");
+      });
+    } catch {
+      // Ignore outside Tauri
+    }
+
     onCleanup(() => {
+      unlistenExit?.();
       textarea?.removeEventListener("focus", onFocus);
       textarea?.removeEventListener("blur", onBlur);
     });
@@ -193,6 +207,21 @@ export function TerminalPanel(props: TerminalPanelProps) {
       onClick={() => term?.focus()}
     >
       <div class="terminal-host" ref={hostRef} />
+      <Show when={exited()}>
+        <div class="terminal-closed-overlay">
+          <span>Shell session closed cleanly.</span>
+          <button
+            type="button"
+            class="imperial-btn primary"
+            onClick={(e) => {
+              e.stopPropagation();
+              props.onRespawnRequest?.();
+            }}
+          >
+            Respawn Shell
+          </button>
+        </div>
+      </Show>
     </div>
   );
 }

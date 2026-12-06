@@ -8,6 +8,7 @@ import {
 } from "solid-js";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   FolderOpen,
@@ -37,6 +38,8 @@ import {
   FolderPlus,
   Command as CommandIcon,
   Wrench,
+  Minus,
+  Maximize2,
 } from "lucide-solid";
 import angeroniaIcon from "./assets/angeronia-icon.png";
 import {
@@ -64,6 +67,8 @@ import { SearchPanel } from "./components/SearchPanel";
 import { GitStudioPanel } from "./components/GitStudioPanel";
 import { RustToolsPanel } from "./components/RustToolsPanel";
 import { StudioToolsPanel } from "./components/StudioToolsPanel";
+import { MenuBar, MenuCategory } from "./components/MenuBar";
+import { HelpModalKind, HelpModals } from "./components/HelpModals";
 import "./App.css";
 
 interface SanctumStatus {
@@ -221,6 +226,10 @@ export function App() {
   // Codex create modal/bar
   const [newEntryMode, setNewEntryMode] = createSignal<"file" | "dir" | null>(null);
   const [newEntryName, setNewEntryName] = createSignal("");
+
+  // Help modals & dirty-tab close prompt
+  const [helpModal, setHelpModal] = createSignal<HelpModalKind>(null);
+  const [pendingCloseTab, setPendingCloseTab] = createSignal<OpenTab | null>(null);
 
   const refreshSanctumLogs = async () => {
     try {
@@ -635,14 +644,52 @@ export function App() {
     }
   };
 
-  const closeTab = (path: string, e: MouseEvent) => {
-    e.stopPropagation();
+  const closeTab = (path: string, e?: MouseEvent) => {
+    e?.stopPropagation();
+    const tab = tabs().find((t) => t.path === path);
+    if (!tab) return;
+    if (tab.content !== tab.savedContent) {
+      setPendingCloseTab(tab);
+      return;
+    }
+    forceCloseTab(path);
+  };
+
+  const forceCloseTab = (path: string) => {
     const nextTabs = tabs().filter((t) => t.path !== path);
     setTabs(nextTabs);
     if (activeTabPath() === path) {
       setActiveTabPath(nextTabs.length ? nextTabs[nextTabs.length - 1].path : null);
     }
+    setPendingCloseTab(null);
     persistSession();
+  };
+
+  const saveAndClosePendingTab = async () => {
+    const tab = pendingCloseTab();
+    if (!tab) return;
+    await invoke("save_file", { path: tab.path, content: tab.content });
+    forceCloseTab(tab.path);
+  };
+
+  const closeTerminal = async () => {
+    await invoke("pty_kill").catch(() => {});
+  };
+
+  const minimizeWindow = () => {
+    try {
+      getCurrentWindow().minimize().catch(() => {});
+    } catch {}
+  };
+  const toggleMaximizeWindow = () => {
+    try {
+      getCurrentWindow().toggleMaximize().catch(() => {});
+    } catch {}
+  };
+  const closeWindow = () => {
+    try {
+      getCurrentWindow().close().catch(() => {});
+    } catch {}
   };
 
   const triggerForge = async (
@@ -737,29 +784,106 @@ export function App() {
   };
 
   const paletteCommands = (): PaletteCommand[] => [
-    { id: "open", label: "Open Sanctum (Workspace Folder)", run: handleOpenFolder },
-    { id: "quick", label: "Quick Open File", shortcut: "Ctrl+P", run: openQuickFiles },
-    { id: "save", label: "Save Active Scroll", shortcut: "Ctrl+S", run: saveActiveTab },
-    { id: "check", label: "Forge: cargo check", run: () => triggerForge("check") },
-    { id: "clippy", label: "Forge: cargo clippy", run: () => triggerForge("clippy") },
-    { id: "test", label: "Forge: cargo test", run: () => triggerForge("test") },
-    { id: "build", label: "Forge: cargo build", run: () => triggerForge("build") },
-    { id: "run", label: "Forge: cargo run", run: () => triggerForge("run") },
-    { id: "oracle", label: "Pillar: The Oracle (Live Snippets)", run: () => setRightPillar("oracle") },
-    { id: "forum", label: "Pillar: The Forum (Crates Browser)", run: () => setRightPillar("forum") },
-    { id: "pantheon", label: "Pillar: The Pantheon (Extensions)", run: () => setRightPillar("pantheon") },
-    { id: "annals", label: "Pillar: The Annals (Visual Git & Actions)", run: () => setRightPillar("annals") },
-    { id: "search", label: "Pillar: Global Search & Replace", shortcut: "Ctrl+Shift+F", run: () => setRightPillar("search") },
-    { id: "tribunal", label: "Pillar: The Tribunal (DAP Debugger)", run: () => setRightPillar("tribunal") },
-    { id: "rusttools", label: "Pillar: Deep Rust Tooling", run: () => setRightPillar("rusttools") },
-    { id: "studio", label: "Pillar: IDE Studio Tools (Courier, Alchemist, Tablet)", run: () => setRightPillar("studio") },
+    { id: "open", category: "File", label: "Open Sanctum (Workspace Folder)", run: handleOpenFolder },
+    { id: "quick", category: "File", label: "Quick Open File", shortcut: "Ctrl+P", run: openQuickFiles },
+    { id: "save", category: "File", label: "Save Active Scroll", shortcut: "Ctrl+S", run: saveActiveTab },
+    { id: "new-file", category: "File", label: "New File in Codex", run: () => setNewEntryMode("file") },
+    { id: "new-dir", category: "File", label: "New Folder in Codex", run: () => setNewEntryMode("dir") },
+    { id: "search", category: "Edit", label: "Global Search & Replace", shortcut: "Ctrl+Shift+F", run: () => setRightPillar("search") },
+    { id: "check", category: "Forge", label: "Cargo Check (Augury)", run: () => triggerForge("check") },
+    { id: "clippy", category: "Forge", label: "Cargo Clippy (Censor)", run: () => triggerForge("clippy") },
+    { id: "test", category: "Forge", label: "Cargo Test (Trial)", run: () => triggerForge("test") },
+    { id: "build", category: "Forge", label: "Cargo Build", run: () => triggerForge("build") },
+    { id: "run", category: "Forge", label: "Cargo Run (Ignite)", run: () => triggerForge("run") },
+    { id: "stop-forge", category: "Forge", label: "Stop Active Cargo Process", run: stopForge },
+    { id: "term-respawn", category: "Forge", label: "Respawn Interactive Terminal", run: () => { setForgeTab("terminal"); setPtyNonce((n) => n + 1); } },
+    { id: "term-close", category: "Forge", label: "Close Interactive Terminal", run: closeTerminal },
+    { id: "oracle", category: "View / Pillars", label: "The Oracle (Live Snippets)", run: () => setRightPillar("oracle") },
+    { id: "forum", category: "View / Pillars", label: "The Forum (Crates Browser)", run: () => setRightPillar("forum") },
+    { id: "pantheon", category: "View / Pillars", label: "The Pantheon (Extensions)", run: () => setRightPillar("pantheon") },
+    { id: "annals", category: "View / Pillars", label: "The Annals (Visual Git & Actions)", run: () => setRightPillar("annals") },
+    { id: "tribunal", category: "View / Pillars", label: "The Tribunal (DAP Debugger)", run: () => setRightPillar("tribunal") },
+    { id: "rusttools", category: "View / Pillars", label: "Deep Rust Tooling", run: () => setRightPillar("rusttools") },
+    { id: "studio", category: "View / Pillars", label: "IDE Studio Tools (Courier, Alchemist, Tablet)", run: () => setRightPillar("studio") },
+    { id: "logs", category: "View / Pillars", label: "Sanctum Logs", run: () => { setRightPillar("logs"); refreshSanctumLogs(); } },
     {
       id: "backdrop",
-      label: "Toggle Cinematic / Still Backdrop",
+      category: "View / Pillars",
+      label: "Toggle Still / Cinematic Backdrop",
       run: () => {
         setCinematicBg((v) => !v);
         persistSession();
       },
+    },
+    { id: "help-docs", category: "Help", label: "Sanctum Documentation", run: () => setHelpModal("docs") },
+    { id: "help-shortcuts", category: "Help", label: "Keyboard Shortcuts", run: () => setHelpModal("shortcuts") },
+    { id: "help-about", category: "Help", label: "About Angeronia", run: () => setHelpModal("about") },
+    { id: "win-min", category: "Window", label: "Minimize Window", run: minimizeWindow },
+    { id: "win-max", category: "Window", label: "Maximize / Restore Window", run: toggleMaximizeWindow },
+    { id: "win-close", category: "Window", label: "Close Angeronia", run: closeWindow },
+  ];
+
+  const topMenus = (): MenuCategory[] => [
+    {
+      id: "file",
+      label: "File",
+      items: [
+        { label: "Open Sanctum...", run: handleOpenFolder },
+        { label: "Quick Open File...", shortcut: "Ctrl+P", run: openQuickFiles },
+        { label: "Save Active Scroll", shortcut: "Ctrl+S", run: saveActiveTab },
+        { label: "", divider: true },
+        { label: "New File...", run: () => setNewEntryMode("file") },
+        { label: "New Folder...", run: () => setNewEntryMode("dir") },
+        { label: "", divider: true },
+        { label: "Exit", run: closeWindow },
+      ],
+    },
+    {
+      id: "edit",
+      label: "Edit",
+      items: [
+        { label: "Global Search & Replace", shortcut: "Ctrl+Shift+F", run: () => setRightPillar("search") },
+        { label: "Command Palette", shortcut: "Ctrl+Shift+P", run: () => { setPaletteMode("commands"); setPaletteOpen(true); } },
+      ],
+    },
+    {
+      id: "forge",
+      label: "Forge",
+      items: [
+        { label: "Check (Augury)", run: () => triggerForge("check") },
+        { label: "Clippy (Censor)", run: () => triggerForge("clippy") },
+        { label: "Test (Trial)", run: () => triggerForge("test") },
+        { label: "Build", run: () => triggerForge("build") },
+        { label: "Run (Ignite)", run: () => triggerForge("run") },
+        { label: "", divider: true },
+        { label: "Open Terminal", run: () => setForgeTab("terminal") },
+        { label: "Close Terminal", run: closeTerminal },
+      ],
+    },
+    {
+      id: "view",
+      label: "View",
+      items: [
+        { label: "The Oracle (Snippets)", run: () => setRightPillar("oracle") },
+        { label: "The Forum (Crates)", run: () => setRightPillar("forum") },
+        { label: "The Pantheon (Extensions)", run: () => setRightPillar("pantheon") },
+        { label: "The Annals (Git & Actions)", run: () => setRightPillar("annals") },
+        { label: "The Tribunal (Debugger)", run: () => setRightPillar("tribunal") },
+        { label: "Deep Rust Tooling", run: () => setRightPillar("rusttools") },
+        { label: "IDE Studio Extensions", run: () => setRightPillar("studio") },
+        { label: "", divider: true },
+        { label: "Toggle Still / Cinematic Backdrop", run: () => { setCinematicBg((v) => !v); persistSession(); } },
+      ],
+    },
+    {
+      id: "help",
+      label: "Help",
+      items: [
+        { label: "Documentation", run: () => setHelpModal("docs") },
+        { label: "Keyboard Shortcuts", run: () => setHelpModal("shortcuts") },
+        { label: "", divider: true },
+        { label: "About Angeronia", run: () => setHelpModal("about") },
+      ],
     },
   ];
 
@@ -802,15 +926,60 @@ export function App() {
         onSelectFile={(f) => openFileInTab(f.path, f.name)}
       />
 
+      <HelpModals
+        active={helpModal()}
+        appVersion="0.1.0"
+        rustEdition={status().rust_edition}
+        modules={status().modules}
+        commands={paletteCommands()}
+        onClose={() => setHelpModal(null)}
+      />
+
+      <Show when={pendingCloseTab()}>
+        {(tab) => (
+          <div class="palette-backdrop" onClick={() => setPendingCloseTab(null)}>
+            <div class="confirm-modal" onClick={(e) => e.stopPropagation()}>
+              <h3>📜 Unsaved Scroll</h3>
+              <p>
+                <strong>{tab().name}</strong> has unsaved changes. Seal them to disk before closing?
+              </p>
+              <div class="badge-row">
+                <button
+                  type="button"
+                  class="imperial-btn primary"
+                  onClick={saveAndClosePendingTab}
+                >
+                  Save &amp; Close
+                </button>
+                <button
+                  type="button"
+                  class="imperial-btn danger"
+                  onClick={() => forceCloseTab(tab().path)}
+                >
+                  Discard
+                </button>
+                <button
+                  type="button"
+                  class="imperial-btn"
+                  onClick={() => setPendingCloseTab(null)}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </Show>
+
       {/* Top Imperial Header */}
-      <header class="imperial-header">
-        <div class="crest-group">
+      <header class="imperial-header" data-tauri-drag-region>
+        <div class="crest-group" data-tauri-drag-region>
           <div class="crest-emblem">
             <img src={angeroniaIcon} alt="Angeronia Crest" class="crest-icon-img" />
           </div>
           <div>
             <div class="crest-title">{status().app_name}</div>
-            <div class="crest-subtitle">{status().motto}</div>
+            <MenuBar menus={topMenus()} />
           </div>
         </div>
 
@@ -955,6 +1124,33 @@ export function App() {
             >
               <Film size={13} />
               {cinematicBg() ? "Cinematic" : "Still"}
+            </button>
+          </div>
+
+          <div class="win-controls">
+            <button
+              type="button"
+              class="win-btn"
+              onClick={minimizeWindow}
+              title="Minimize"
+            >
+              <Minus size={13} />
+            </button>
+            <button
+              type="button"
+              class="win-btn"
+              onClick={toggleMaximizeWindow}
+              title="Maximize / Restore"
+            >
+              <Maximize2 size={12} />
+            </button>
+            <button
+              type="button"
+              class="win-btn close"
+              onClick={closeWindow}
+              title="Close Angeronia"
+            >
+              <X size={13} />
             </button>
           </div>
         </div>
@@ -1245,6 +1441,14 @@ export function App() {
                     <RotateCw size={12} />
                     Respawn
                   </button>
+                  <button
+                    class="imperial-btn danger"
+                    onClick={closeTerminal}
+                    data-tip="Close active terminal shell and clean up child processes"
+                  >
+                    <X size={12} />
+                    Close
+                  </button>
                 </div>
               </Show>
             </div>
@@ -1339,6 +1543,7 @@ export function App() {
                     clearNonce={ptyClearNonce()}
                     tuiCapture={tuiCapture()}
                     onSizeChange={(cols, rows) => setPtySize({ cols, rows })}
+                    onRespawnRequest={() => setPtyNonce((n) => n + 1)}
                   />
                 </Show>
               </Show>

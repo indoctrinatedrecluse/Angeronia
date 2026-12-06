@@ -28,9 +28,17 @@ impl PtyManager {
     }
 
     /// Spawns a new interactive shell PTY in `cwd`, replacing any previous session.
-    pub fn spawn<F>(&self, cwd: &Path, cols: u16, rows: u16, on_data: F) -> Result<(), String>
+    pub fn spawn<F, E>(
+        &self,
+        cwd: &Path,
+        cols: u16,
+        rows: u16,
+        on_data: F,
+        on_exit: E,
+    ) -> Result<(), String>
     where
         F: Fn(Vec<u8>) + Send + 'static,
+        E: Fn() + Send + 'static,
     {
         self.kill();
 
@@ -82,6 +90,7 @@ impl PtyManager {
                     Ok(n) => on_data(buf[..n].to_vec()),
                 }
             }
+            on_exit();
         });
 
         Ok(())
@@ -117,11 +126,17 @@ impl PtyManager {
         Ok(())
     }
 
-    /// Terminates any active PTY child process.
+    /// Terminates any active PTY child process and its process tree.
     pub fn kill(&self) {
         if let Ok(mut guard) = self.inner.lock()
             && let Some(mut pty) = guard.take()
         {
+            #[cfg(windows)]
+            if let Some(pid) = pty.child.process_id() {
+                let _ = std::process::Command::new("taskkill")
+                    .args(["/PID", &pid.to_string(), "/T", "/F"])
+                    .output();
+            }
             let _ = pty.child.kill();
         }
     }

@@ -8,8 +8,7 @@ Set-Location $RepoRoot
 
 Write-Host "==> Building Angeronia frontend & Tauri release binary..." -ForegroundColor Cyan
 npm ci
-npm run build
-cargo build --release -p angeronia
+npx tauri build --no-bundle
 cargo build --release -p angeronia-setup
 
 $OutDir = Join-Path $RepoRoot "dist-release"

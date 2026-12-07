@@ -42,6 +42,8 @@ import {
   Maximize2,
   Copy,
   Columns2,
+  Bot,
+  Orbit,
 } from "lucide-solid";
 import angeroniaIcon from "./assets/angeronia-icon.png";
 import {
@@ -72,6 +74,9 @@ import { StudioToolsPanel } from "./components/StudioToolsPanel";
 import { MenuBar, MenuCategory } from "./components/MenuBar";
 import { HelpModalKind, HelpModals } from "./components/HelpModals";
 import { DiffView } from "./components/DiffView";
+import { ApiKeysModal, ProviderConfigView } from "./components/ApiKeysModal";
+import { ByokChatPanel } from "./components/ByokChatPanel";
+import { AntigravityPanel } from "./components/AntigravityPanel";
 import "./App.css";
 
 interface SanctumStatus {
@@ -160,6 +165,8 @@ type RightPillar =
   | "tribunal"
   | "rusttools"
   | "studio"
+  | "aichat"
+  | "antigravity"
   | "logs";
 
 export function App() {
@@ -241,6 +248,10 @@ export function App() {
   const [helpModal, setHelpModal] = createSignal<HelpModalKind>(null);
   const [pendingCloseTab, setPendingCloseTab] = createSignal<OpenTab | null>(null);
   const [isMaximized, setIsMaximized] = createSignal(false);
+
+  // AI Chat & API Keys state
+  const [apiKeysOpen, setApiKeysOpen] = createSignal(false);
+  const [aiProviders, setAiProviders] = createSignal<ProviderConfigView[]>([]);
 
   const refreshSanctumLogs = async () => {
     try {
@@ -473,6 +484,9 @@ export function App() {
     setCargoInfo(info);
     setSelectedBin(info.binaries[0] ?? "");
     setPtyNonce((n) => n + 1);
+    invoke<QuickFileItem[]>("fs_list_quick_files", { root })
+      .then(setQuickFiles)
+      .catch(() => {});
     invoke("fs_watch_workspace", { root }).catch(() => {});
     startLspForWorkspace(root);
     persistSession();
@@ -870,6 +884,9 @@ export function App() {
     { id: "tribunal", category: "View / Pillars", label: "The Tribunal (DAP Debugger)", run: () => setRightPillar("tribunal") },
     { id: "rusttools", category: "View / Pillars", label: "Deep Rust Tooling", run: () => setRightPillar("rusttools") },
     { id: "studio", category: "View / Pillars", label: "IDE Studio Tools (Courier, Alchemist, Tablet)", run: () => setRightPillar("studio") },
+    { id: "aichat", category: "AI", label: "BYOK AI Chat", run: () => setRightPillar("aichat") },
+    { id: "antigravity", category: "AI", label: "Antigravity (agy acp)", run: () => setRightPillar("antigravity") },
+    { id: "api-keys", category: "AI", label: "Manage API Keys & Endpoints", run: () => setApiKeysOpen(true) },
     { id: "logs", category: "View / Pillars", label: "Sanctum Logs", run: () => { setRightPillar("logs"); refreshSanctumLogs(); } },
     {
       id: "backdrop",
@@ -941,6 +958,17 @@ export function App() {
       ],
     },
     {
+      id: "tools",
+      label: "Tools",
+      items: [
+        { label: "BYOK AI Chat", run: () => setRightPillar("aichat") },
+        { label: "Antigravity (agy acp)", run: () => setRightPillar("antigravity") },
+        { label: "", divider: true },
+        { label: "API Keys & Provider Endpoints...", run: () => setApiKeysOpen(true) },
+        { label: "Sanctum Logs", run: () => { setRightPillar("logs"); refreshSanctumLogs(); } },
+      ],
+    },
+    {
       id: "help",
       label: "Help",
       items: [
@@ -998,6 +1026,12 @@ export function App() {
         modules={status().modules}
         commands={paletteCommands()}
         onClose={() => setHelpModal(null)}
+      />
+
+      <ApiKeysModal
+        open={apiKeysOpen()}
+        onClose={() => setApiKeysOpen(false)}
+        onProvidersUpdated={setAiProviders}
       />
 
       <Show when={pendingCloseTab()}>
@@ -1298,6 +1332,20 @@ export function App() {
             data-tip="IDE Studios — Courier REST Client, Alchemist Workbench & Tablet Notes"
           >
             <Wrench size={19} />
+          </button>
+          <button
+            class={`pillar-tab ${rightPillar() === "aichat" ? "active" : ""}`}
+            onClick={() => setRightPillar("aichat")}
+            data-tip="BYOK AI Chat — Multi-provider streaming, reasoning, @files & history"
+          >
+            <Bot size={19} />
+          </button>
+          <button
+            class={`pillar-tab ${rightPillar() === "antigravity" ? "active" : ""}`}
+            onClick={() => setRightPillar("antigravity")}
+            data-tip="Antigravity (agy acp) — Agent Client Protocol chat & Turbo mode"
+          >
+            <Orbit size={19} />
           </button>
           <button
             class={`pillar-tab ${rightPillar() === "logs" ? "active" : ""}`}
@@ -1705,7 +1753,11 @@ export function App() {
                             ? "🔬 Deep Rust Tooling"
                             : rightPillar() === "studio"
                               ? "🛠️ IDE Studio Extensions"
-                              : "🛡️ Sanctum Logs"}
+                              : rightPillar() === "aichat"
+                                ? "🤖 BYOK AI Chat"
+                                : rightPillar() === "antigravity"
+                                  ? "🛸 Antigravity (agy acp)"
+                                  : "🛡️ Sanctum Logs"}
             </span>
           </div>
 
@@ -1789,6 +1841,28 @@ export function App() {
 
             <Show when={rightPillar() === "studio"}>
               <StudioToolsPanel />
+            </Show>
+
+            <Show when={rightPillar() === "aichat"}>
+              <ByokChatPanel
+                workspaceRoot={workspaceRoot()}
+                quickFiles={quickFiles()}
+                providers={aiProviders()}
+                onOpenApiKeys={() => setApiKeysOpen(true)}
+                onOpenDiff={(file, original, modified) =>
+                  setActiveDiff({ file, original, modified })
+                }
+              />
+            </Show>
+
+            <Show when={rightPillar() === "antigravity"}>
+              <AntigravityPanel
+                workspaceRoot={workspaceRoot()}
+                quickFiles={quickFiles()}
+                onOpenDiff={(file, original, modified) =>
+                  setActiveDiff({ file, original, modified })
+                }
+              />
             </Show>
 
             <Show when={rightPillar() === "logs"}>

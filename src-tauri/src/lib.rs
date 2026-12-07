@@ -1,3 +1,16 @@
+use angeronia_core::ai_antigravity::{
+    AntigravityStatus, install_antigravity_cli, launch_agy_login, probe_antigravity,
+    run_antigravity_acp_turn, set_manual_agy_exe,
+};
+use angeronia_core::ai_byok::{
+    AiStreamEvent, ApprovalManager, ConnectionTestResult, ProviderConfigView,
+    list_provider_configs, reveal_provider_key, run_byok_chat, save_provider_config,
+    test_provider_connection,
+};
+use angeronia_core::ai_history::{
+    ChatMessage, ChatSession, ChatSessionMeta, archive_and_new_chat, delete_chat_session,
+    list_chat_sessions, load_chat_session, load_latest_chat, save_chat_session,
+};
 use angeronia_core::dap::{
     BreakpointSpec, DapEvent, DapManager, DapStatus, StackFrameItem, VariableItem,
 };
@@ -55,6 +68,7 @@ struct AppState {
     lsp: LspManager,
     dap: DapManager,
     watcher: WorkspaceWatcher,
+    approvals: Arc<ApprovalManager>,
 }
 
 #[tauri::command]
@@ -637,6 +651,176 @@ fn studio_format_text(kind: String, input: String, minify: bool) -> Result<Strin
     format_structured_text(&kind, &input, minify)
 }
 
+// --- AI History (Workspace-Scoped .AIChat & .Antigravity) ---
+
+#[tauri::command]
+fn ai_history_list(namespace: String, workspace_root: Option<String>) -> Vec<ChatSessionMeta> {
+    let root = workspace_root.filter(|s| !s.is_empty()).map(PathBuf::from);
+    list_chat_sessions(&namespace, root.as_deref())
+}
+
+#[tauri::command]
+fn ai_history_load(
+    namespace: String,
+    workspace_root: Option<String>,
+    chat_id: String,
+) -> Result<ChatSession, String> {
+    let root = workspace_root.filter(|s| !s.is_empty()).map(PathBuf::from);
+    load_chat_session(&namespace, root.as_deref(), &chat_id)
+}
+
+#[tauri::command]
+fn ai_history_save(
+    namespace: String,
+    workspace_root: Option<String>,
+    session: ChatSession,
+) -> Result<ChatSession, String> {
+    let root = workspace_root.filter(|s| !s.is_empty()).map(PathBuf::from);
+    save_chat_session(&namespace, root.as_deref(), session)
+}
+
+#[tauri::command]
+fn ai_history_archive_new(
+    namespace: String,
+    workspace_root: Option<String>,
+    current_id: Option<String>,
+) -> Result<ChatSession, String> {
+    let root = workspace_root.filter(|s| !s.is_empty()).map(PathBuf::from);
+    archive_and_new_chat(&namespace, root.as_deref(), current_id.as_deref())
+}
+
+#[tauri::command]
+fn ai_history_delete(
+    namespace: String,
+    workspace_root: Option<String>,
+    chat_id: String,
+) -> Result<(), String> {
+    let root = workspace_root.filter(|s| !s.is_empty()).map(PathBuf::from);
+    delete_chat_session(&namespace, root.as_deref(), &chat_id)
+}
+
+#[tauri::command]
+fn ai_history_latest(namespace: String, workspace_root: Option<String>) -> Option<ChatSession> {
+    let root = workspace_root.filter(|s| !s.is_empty()).map(PathBuf::from);
+    load_latest_chat(&namespace, root.as_deref())
+}
+
+// --- BYOK AI Chat & Keyring ---
+
+#[tauri::command]
+fn ai_list_providers() -> Vec<ProviderConfigView> {
+    list_provider_configs()
+}
+
+#[tauri::command]
+fn ai_save_provider(
+    provider: String,
+    api_key: Option<String>,
+    custom_endpoint: Option<String>,
+) -> Result<(), String> {
+    save_provider_config(&provider, api_key, custom_endpoint)
+}
+
+#[tauri::command]
+fn ai_reveal_key(provider: String) -> Result<String, String> {
+    reveal_provider_key(&provider)
+}
+
+#[tauri::command]
+async fn ai_test_provider(provider: String) -> ConnectionTestResult {
+    test_provider_connection(&provider).await
+}
+
+#[tauri::command]
+async fn ai_resolve_approval(
+    state: State<'_, AppState>,
+    approval_id: String,
+    approved: bool,
+) -> Result<bool, String> {
+    Ok(state.approvals.resolve(&approval_id, approved).await)
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn ai_byok_send(
+    state: State<'_, AppState>,
+    provider: String,
+    model: String,
+    prompt: String,
+    attached_files: Vec<String>,
+    history: Vec<(String, String)>,
+    workspace_root: Option<String>,
+    yolo_mode: bool,
+    on_event: Channel<AiStreamEvent>,
+) -> Result<(), String> {
+    let root = workspace_root.filter(|s| !s.is_empty()).map(PathBuf::from);
+    let approvals = Arc::clone(&state.approvals);
+    run_byok_chat(
+        &provider,
+        &model,
+        &prompt,
+        &attached_files,
+        &history,
+        root.as_deref(),
+        yolo_mode,
+        approvals,
+        move |ev| {
+            let _ = on_event.send(ev);
+        },
+    )
+    .await;
+    Ok(())
+}
+
+// --- Antigravity (agy acp) Client ---
+
+#[tauri::command]
+async fn agy_probe() -> AntigravityStatus {
+    probe_antigravity().await
+}
+
+#[tauri::command]
+async fn agy_set_manual_exe(path: String) -> Result<AntigravityStatus, String> {
+    set_manual_agy_exe(&path).await
+}
+
+#[tauri::command]
+async fn agy_install_cli() -> Result<String, String> {
+    install_antigravity_cli().await
+}
+
+#[tauri::command]
+async fn agy_launch_login() -> Result<String, String> {
+    launch_agy_login().await
+}
+
+#[tauri::command]
+async fn agy_acp_send(
+    state: State<'_, AppState>,
+    prompt: String,
+    attached_files: Vec<String>,
+    history: Vec<ChatMessage>,
+    workspace_root: Option<String>,
+    turbo_mode: bool,
+    on_event: Channel<AiStreamEvent>,
+) -> Result<(), String> {
+    let root = workspace_root.filter(|s| !s.is_empty()).map(PathBuf::from);
+    let approvals = Arc::clone(&state.approvals);
+    run_antigravity_acp_turn(
+        &prompt,
+        &attached_files,
+        &history,
+        root.as_deref(),
+        turbo_mode,
+        approvals,
+        move |ev| {
+            let _ = on_event.send(ev);
+        },
+    )
+    .await;
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     install_panic_hook();
@@ -647,6 +831,7 @@ pub fn run() {
         lsp: LspManager::new(),
         dap: DapManager::new(),
         watcher: WorkspaceWatcher::new(),
+        approvals: Arc::new(ApprovalManager::new()),
     };
 
     tauri::Builder::default()
@@ -728,7 +913,24 @@ pub fn run() {
             rust_cargo_audit,
             rust_cargo_bench,
             studio_courier_send,
-            studio_format_text
+            studio_format_text,
+            ai_history_list,
+            ai_history_load,
+            ai_history_save,
+            ai_history_archive_new,
+            ai_history_delete,
+            ai_history_latest,
+            ai_list_providers,
+            ai_save_provider,
+            ai_reveal_key,
+            ai_test_provider,
+            ai_resolve_approval,
+            ai_byok_send,
+            agy_probe,
+            agy_set_manual_exe,
+            agy_install_cli,
+            agy_launch_login,
+            agy_acp_send
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

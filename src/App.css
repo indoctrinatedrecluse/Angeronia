@@ -1777,3 +1777,213 @@ body,
   background: rgba(9, 6, 16, 0.72);
   border: 1px solid rgba(229, 184, 75, 0.18);
 }
+
+/* Bubbly Theme-Consistent AI Chat UI */
+.ai-chat-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  gap: 8px;
+}
+
+.ai-toolbar,
+.ai-model-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ai-model-bar select {
+  flex: 1;
+  min-width: 0;
+}
+
+.ai-history-drawer {
+  max-height: 190px;
+  overflow-y: auto;
+}
+
+.ai-messages-scroll {
+  flex: 1;
+  min-height: 140px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 4px;
+}
+
+.chat-bubble {
+  border-radius: 16px;
+  padding: 10px 13px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  border: 1px solid var(--gold-dim);
+  max-width: 96%;
+}
+
+.chat-bubble.user {
+  align-self: flex-end;
+  background: linear-gradient(135deg, rgba(107, 33, 168, 0.65), rgba(159, 18, 57, 0.52));
+  border-color: rgba(247, 216, 124, 0.45);
+  color: #fff8ea;
+  border-bottom-right-radius: 5px;
+}
+
+.chat-bubble.assistant {
+  align-self: flex-start;
+  background: linear-gradient(180deg, rgba(28, 18, 46, 0.85), rgba(14, 10, 24, 0.9));
+  border-bottom-left-radius: 5px;
+}
+
+.chat-pre {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+  font-size: 12.5px;
+}
+
+.ai-run-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ai-reasoning-bubble,
+.ai-tools-bubble,
+.ai-summary-bubble {
+  border-radius: 12px;
+  padding: 7px 10px;
+  margin-bottom: 6px;
+  background: rgba(10, 6, 18, 0.72);
+  border: 1px solid rgba(229, 184, 75, 0.22);
+}
+
+.ai-reasoning-bubble {
+  border-left: 3px solid #c084fc;
+}
+
+.ai-tools-bubble {
+  border-left: 3px solid #38bdf8;
+}
+
+.ai-summary-bubble {
+  margin-top: 6px;
+  margin-bottom: 0;
+  border-left: 3px solid var(--gold);
+}
+
+.ai-collapse-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--gold-bright);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+
+.ai-reasoning-pre {
+  margin-top: 5px;
+  white-space: pre-wrap;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 11px;
+  color: var(--parchment-muted);
+  max-height: 150px;
+  overflow-y: auto;
+}
+
+.ai-tool-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--parchment);
+}
+
+.ai-approval-bubble {
+  border-radius: 12px;
+  padding: 10px;
+  border: 1px solid var(--warning);
+  background: rgba(159, 18, 57, 0.24);
+  font-size: 12px;
+}
+
+.ai-at-popup {
+  border-radius: 12px;
+  border: 1px solid var(--gold);
+  background: #140d22;
+  max-height: 150px;
+  overflow-y: auto;
+  padding: 4px;
+}
+
+.ai-composer {
+  padding-top: 4px;
+}
+
+.ai-composer-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 18px;
+  border: 1px solid var(--gold-dim);
+  background: rgba(12, 8, 22, 0.88);
+}
+
+.ai-composer-row:focus-within {
+  border-color: var(--gold);
+  box-shadow: 0 0 12px rgba(229, 184, 75, 0.2);
+}
+
+.ai-at-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid var(--gold-dim);
+  background: rgba(28, 18, 46, 0.8);
+  color: var(--gold-bright);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ai-bubble-input {
+  flex: 1;
+  border: none;
+  background: transparent;
+  color: var(--parchment);
+  font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+  font-size: 12.5px;
+  resize: none;
+  outline: none;
+}
+
+.ai-send-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid var(--gold);
+  background: linear-gradient(135deg, #7e22ce, #9f1239);
+  color: #fff8e6;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ai-send-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

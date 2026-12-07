@@ -81,3 +81,12 @@
 - [x] **Macro Expansion (`cargo expand`)** — inspect expanded macros and `#[derive(...)]` output
 - [x] **Trait, Impl & `unsafe` Explorer** — AST-extracted trait implementations and `unsafe` block audit list
 - [x] **Security Audit (`cargo audit` / RustSec) & Benchmark Runner (`cargo bench`)** — vulnerability scanning and benchmark output comparison
+
+---
+
+## 🚀 Phase 11 — Advanced IDE & Integration Suite
+- [x] **Inline `rust-analyzer` Inlay Hints** — `textDocument/inlayHint` rendered inline inside CodeMirror 6
+- [x] **Split Editor Panes & Side-by-Side Git Diff** — dual-pane Scriptorium editing and `@codemirror/merge` `HEAD` vs working-tree diffing
+- [x] **Interactive Crate Dependency Graph** — SVG dependency visualization in The Forum powered by `cargo_metadata`
+- [x] **GitHub Actions Dispatch & Run Logs** — trigger `workflow_dispatch` runs and inspect run logs via `gh` CLI
+- [x] **End-to-End Integration Test Suite** — `angeronia-core` integration tests covering FS, Search, Forum, Oracle `rustc` execution, Pantheon, and Deep Rust analyzers

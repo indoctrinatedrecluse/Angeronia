@@ -12,6 +12,8 @@ import {
   RotateCw,
   ExternalLink,
   Play,
+  Columns2,
+  FileText,
 } from "lucide-solid";
 
 interface GitFileChange {
@@ -51,8 +53,16 @@ interface GhWorkflowRun {
   url: string;
 }
 
+interface GhWorkflowDef {
+  id: number;
+  name: string;
+  path: string;
+  state: string;
+}
+
 interface GitStudioPanelProps {
   workspaceRoot: string;
+  onOpenSideBySideDiff?: (file: string, original: string, modified: string) => void;
 }
 
 const LANE_COLORS = ["#f5d061", "#c084fc", "#38bdf8", "#34d399", "#fb923c", "#f472b6"];
@@ -61,6 +71,9 @@ export function GitStudioPanel(props: GitStudioPanelProps) {
   const [overview, setOverview] = createSignal<GitOverview | null>(null);
   const [graph, setGraph] = createSignal<GitCommitNode[]>([]);
   const [workflows, setWorkflows] = createSignal<GhWorkflowRun[]>([]);
+  const [workflowDefs, setWorkflowDefs] = createSignal<GhWorkflowDef[]>([]);
+  const [selectedDefId, setSelectedDefId] = createSignal<number>(0);
+  const [runLogText, setRunLogText] = createSignal<string | null>(null);
   const [diffText, setDiffText] = createSignal<string | null>(null);
   const [diffFile, setDiffFile] = createSignal<string | null>(null);
 
@@ -83,6 +96,14 @@ export function GitStudioPanel(props: GitStudioPanelProps) {
         invoke<GhWorkflowRun[]>("annals_gh_workflows", { root })
           .then(setWorkflows)
           .catch(() => setWorkflows([]));
+        invoke<GhWorkflowDef[]>("annals_gh_workflow_defs", { root })
+          .then((defs) => {
+            setWorkflowDefs(defs);
+            if (defs.length > 0 && selectedDefId() === 0) {
+              setSelectedDefId(defs[0].id);
+            }
+          })
+          .catch(() => setWorkflowDefs([]));
       }
     } catch (e) {
       setErrorMsg(String(e));
@@ -103,6 +124,18 @@ export function GitStudioPanel(props: GitStudioPanelProps) {
       });
       setDiffFile(c.path);
       setDiffText(text || "(empty diff or untracked file)");
+    } catch (e) {
+      setErrorMsg(String(e));
+    }
+  };
+
+  const openSideDiff = async (file: string) => {
+    try {
+      const pair = await invoke<{ file: string; original: string; modified: string }>(
+        "annals_diff_pair",
+        { root: props.workspaceRoot, file }
+      );
+      props.onOpenSideBySideDiff?.(pair.file, pair.original, pair.modified);
     } catch (e) {
       setErrorMsg(String(e));
     }
@@ -323,7 +356,18 @@ export function GitStudioPanel(props: GitStudioPanelProps) {
         {/* Diff Viewer */}
         <Show when={diffText()}>
           <div class="ornate-card">
-            <h3>Diff: {diffFile()}</h3>
+            <div class="oracle-card-head">
+              <h3>Diff: {diffFile()}</h3>
+              <Show when={diffFile() && props.onOpenSideBySideDiff}>
+                <button
+                  type="button"
+                  class="imperial-btn"
+                  onClick={() => openSideDiff(diffFile()!)}
+                >
+                  <Columns2 size={12} /> Side-by-Side
+                </button>
+              </Show>
+            </div>
             <pre class="oracle-stdout">{diffText()}</pre>
           </div>
         </Show>
@@ -377,6 +421,37 @@ export function GitStudioPanel(props: GitStudioPanelProps) {
         {/* GitHub Actions Workflow Control */}
         <div class="ornate-card">
           <h3>⚡ GitHub Actions</h3>
+          <Show when={workflowDefs().length > 0}>
+            <div class="forum-search-row" style={{ "margin-bottom": "8px" }}>
+              <select
+                class="imperial-select"
+                value={selectedDefId()}
+                onChange={(e) => setSelectedDefId(Number(e.currentTarget.value))}
+              >
+                <For each={workflowDefs()}>
+                  {(d) => <option value={d.id}>{d.name}</option>}
+                </For>
+              </select>
+              <button
+                type="button"
+                class="imperial-btn primary"
+                disabled={busy() || !selectedDefId()}
+                onClick={() =>
+                  runAction(
+                    () =>
+                      invoke("annals_gh_dispatch", {
+                        root: props.workspaceRoot,
+                        workflowId: selectedDefId(),
+                        branch: overview()?.branch || "",
+                      }),
+                    "Dispatched workflow run"
+                  )
+                }
+              >
+                <Play size={12} /> Dispatch
+              </button>
+            </div>
+          </Show>
           <Show
             when={workflows().length > 0}
             fallback={
@@ -399,6 +474,21 @@ export function GitStudioPanel(props: GitStudioPanelProps) {
                       </div>
                     </div>
                     <div class="badge-row">
+                      <button
+                        type="button"
+                        class="tab-close"
+                        title="View run logs"
+                        onClick={() =>
+                          invoke<string>("annals_gh_run_logs", {
+                            root: props.workspaceRoot,
+                            runId: wf.databaseId,
+                          })
+                            .then(setRunLogText)
+                            .catch((err) => setErrorMsg(String(err)))
+                        }
+                      >
+                        <FileText size={12} />
+                      </button>
                       <button
                         type="button"
                         class="tab-close"
@@ -429,6 +519,9 @@ export function GitStudioPanel(props: GitStudioPanelProps) {
                 )}
               </For>
             </div>
+          </Show>
+          <Show when={runLogText()}>
+            <pre class="oracle-stdout">{runLogText()}</pre>
           </Show>
         </div>
       </Show>

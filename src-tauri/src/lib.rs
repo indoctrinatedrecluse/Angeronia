@@ -6,8 +6,9 @@ use angeronia_core::forge::{
     stop_cargo_process,
 };
 use angeronia_core::forum::{
-    CrateDetail, CrateSource, CrateSummary, InstalledCrate, default_sources, get_crate_detail,
-    install_crate_in_manifest, list_installed_crates, remove_crate_from_manifest, search_crates,
+    CrateDetail, CrateSource, CrateSummary, DepGraphData, InstalledCrate, default_sources,
+    get_crate_detail, install_crate_in_manifest, list_installed_crates, remove_crate_from_manifest,
+    search_crates, workspace_dependency_graph,
 };
 use angeronia_core::fs::{
     PersistedSession, QuickFileItem, WorkspaceNode, WorkspaceWatcher, create_dir_at,
@@ -15,12 +16,15 @@ use angeronia_core::fs::{
     read_workspace_tree, rename_path, save_session_state, write_file_content,
 };
 use angeronia_core::git_studio::{
-    GhWorkflowRun, GitCommitNode, GitOverview, gh_list_workflows, gh_rerun_workflow, git_checkout,
-    git_commit, git_diff, git_discard, git_graph, git_overview, git_pull, git_push, git_stage,
-    git_unstage,
+    GhWorkflowDef, GhWorkflowRun, GitCommitNode, GitDiffPair, GitOverview, gh_dispatch_workflow,
+    gh_list_workflow_defs, gh_list_workflows, gh_rerun_workflow, gh_view_run_logs, git_checkout,
+    git_commit, git_diff, git_diff_pair, git_discard, git_graph, git_overview, git_pull, git_push,
+    git_stage, git_unstage,
 };
 use angeronia_core::logging::{BoundedLogEntry, clear_logs, install_panic_hook, recent_logs};
-use angeronia_core::lsp::{LspCompletionItem, LspEvent, LspLocation, LspManager, LspStatus};
+use angeronia_core::lsp::{
+    LspCompletionItem, LspEvent, LspInlayHint, LspLocation, LspManager, LspStatus,
+};
 use angeronia_core::oracle::{
     OracleRunResult, OracleSnippet, extract_snippets, run_oracle_snippet,
 };
@@ -218,6 +222,13 @@ fn forum_remove_crate(root: String, name: String, dev: bool) -> Result<(), Strin
     remove_crate_from_manifest(&PathBuf::from(root), &name, dev)
 }
 
+#[tauri::command]
+async fn forum_dep_graph(root: String) -> Result<DepGraphData, String> {
+    tokio::task::spawn_blocking(move || workspace_dependency_graph(&PathBuf::from(root)))
+        .await
+        .map_err(|e| format!("Dependency graph task failed: {e}"))?
+}
+
 // --- Deep Rust LSP (rust-analyzer) ---
 
 #[tauri::command]
@@ -308,6 +319,19 @@ async fn lsp_goto_definition(
     state
         .lsp
         .goto_definition(&PathBuf::from(path), line, character)
+        .await
+}
+
+#[tauri::command]
+async fn lsp_inlay_hints(
+    state: State<'_, AppState>,
+    path: String,
+    start_line: u32,
+    end_line: u32,
+) -> Result<Vec<LspInlayHint>, String> {
+    state
+        .lsp
+        .inlay_hints(&PathBuf::from(path), start_line, end_line)
         .await
 }
 
@@ -501,6 +525,11 @@ async fn annals_diff(root: String, file: String, staged: bool) -> Result<String,
 }
 
 #[tauri::command]
+async fn annals_diff_pair(root: String, file: String) -> Result<GitDiffPair, String> {
+    git_diff_pair(&PathBuf::from(root), &file).await
+}
+
+#[tauri::command]
 async fn annals_stage(root: String, file: String) -> Result<(), String> {
     git_stage(&PathBuf::from(root), &file).await
 }
@@ -543,6 +572,25 @@ async fn annals_gh_workflows(root: String) -> Result<Vec<GhWorkflowRun>, String>
 #[tauri::command]
 async fn annals_gh_rerun(root: String, run_id: u64) -> Result<String, String> {
     gh_rerun_workflow(&PathBuf::from(root), run_id).await
+}
+
+#[tauri::command]
+async fn annals_gh_workflow_defs(root: String) -> Result<Vec<GhWorkflowDef>, String> {
+    gh_list_workflow_defs(&PathBuf::from(root)).await
+}
+
+#[tauri::command]
+async fn annals_gh_dispatch(
+    root: String,
+    workflow_id: u64,
+    branch: String,
+) -> Result<String, String> {
+    gh_dispatch_workflow(&PathBuf::from(root), workflow_id, &branch).await
+}
+
+#[tauri::command]
+async fn annals_gh_run_logs(root: String, run_id: u64) -> Result<String, String> {
+    gh_view_run_logs(&PathBuf::from(root), run_id).await
 }
 
 // --- Phase 9 & 10: Active Framework Extensions & Deep Rust Tooling ---
@@ -627,6 +675,7 @@ pub fn run() {
             forum_installed_crates,
             forum_install_crate,
             forum_remove_crate,
+            forum_dep_graph,
             lsp_start,
             lsp_stop,
             lsp_did_open,
@@ -635,6 +684,7 @@ pub fn run() {
             lsp_hover,
             lsp_completion,
             lsp_goto_definition,
+            lsp_inlay_hints,
             pantheon_evaluate,
             dap_probe,
             dap_launch,
@@ -658,6 +708,7 @@ pub fn run() {
             annals_overview,
             annals_graph,
             annals_diff,
+            annals_diff_pair,
             annals_stage,
             annals_unstage,
             annals_discard,
@@ -667,6 +718,9 @@ pub fn run() {
             annals_checkout,
             annals_gh_workflows,
             annals_gh_rerun,
+            annals_gh_workflow_defs,
+            annals_gh_dispatch,
+            annals_gh_run_logs,
             pantheon_snippets,
             pantheon_analyze_source,
             rust_analyze_structure,

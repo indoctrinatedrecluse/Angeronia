@@ -49,6 +49,23 @@ export interface InstalledCrate {
   dev: boolean;
 }
 
+export interface DepGraphNode {
+  id: string;
+  name: string;
+  version: string;
+  depth: number;
+}
+
+export interface DepGraphEdge {
+  from: string;
+  to: string;
+}
+
+export interface DepGraphData {
+  nodes: DepGraphNode[];
+  edges: DepGraphEdge[];
+}
+
 interface ForumPanelProps {
   workspaceRoot: string;
   onManifestChanged?: () => void;
@@ -73,6 +90,20 @@ export function ForumPanel(props: ForumPanelProps) {
   const [installAsDev, setInstallAsDev] = createSignal(false);
 
   const [installed, setInstalled] = createSignal<InstalledCrate[]>([]);
+  const [depGraph, setDepGraph] = createSignal<DepGraphData | null>(null);
+  const [showGraph, setShowGraph] = createSignal(false);
+
+  const loadDepGraph = async () => {
+    if (!props.workspaceRoot) return;
+    try {
+      const g = await invoke<DepGraphData>("forum_dep_graph", {
+        root: props.workspaceRoot,
+      });
+      setDepGraph(g);
+    } catch (e) {
+      setErrorMsg(String(e));
+    }
+  };
 
   const refreshInstalled = async () => {
     if (!props.workspaceRoot) {
@@ -416,6 +447,87 @@ export function ForumPanel(props: ForumPanelProps) {
           )}
         </For>
       </Show>
+
+      <div class="ornate-card">
+        <div class="oracle-card-head">
+          <h3>🕸️ Dependency Graph</h3>
+          <button
+            type="button"
+            class="imperial-btn"
+            disabled={!props.workspaceRoot}
+            onClick={() => {
+              const next = !showGraph();
+              setShowGraph(next);
+              if (next) loadDepGraph();
+            }}
+          >
+            {showGraph() ? "Hide Graph" : "Render Graph"}
+          </button>
+        </div>
+        <Show when={showGraph() && depGraph()}>
+          {(g) => {
+            const roots = () => g().nodes.filter((n) => n.depth === 0);
+            const deps = () => g().nodes.filter((n) => n.depth > 0).slice(0, 18);
+            const height = () => Math.max(150, Math.max(roots().length, deps().length) * 28 + 24);
+            const rootY = (i: number) => 22 + i * 32;
+            const depY = (i: number) => 22 + i * 26;
+            const posMap = () => {
+              const m = new Map<string, { x: number; y: number }>();
+              roots().forEach((n, i) => m.set(n.id, { x: 64, y: rootY(i) }));
+              deps().forEach((n, i) => m.set(n.id, { x: 240, y: depY(i) }));
+              return m;
+            };
+            return (
+              <svg class="dep-graph-svg" viewBox={`0 0 320 ${height()}`}>
+                <For each={g().edges}>
+                  {(e) => {
+                    const p1 = posMap().get(e.from);
+                    const p2 = posMap().get(e.to);
+                    if (!p1 || !p2) return null;
+                    return (
+                      <path
+                        d={`M ${p1.x} ${p1.y} C ${p1.x + 70} ${p1.y}, ${p2.x - 70} ${p2.y}, ${p2.x} ${p2.y}`}
+                        stroke="rgba(229, 184, 75, 0.35)"
+                        stroke-width="1.2"
+                        fill="none"
+                      />
+                    );
+                  }}
+                </For>
+                <For each={[...roots(), ...deps()]}>
+                  {(node) => {
+                    const p = posMap().get(node.id);
+                    if (!p) return null;
+                    return (
+                      <g
+                        class="dep-node"
+                        onClick={() => inspectCrate(node.name)}
+                        style={{ cursor: "pointer" }}
+                      >
+                        <circle
+                          cx={p.x}
+                          cy={p.y}
+                          r={node.depth === 0 ? 6 : 4.5}
+                          fill={node.depth === 0 ? "#f5d061" : "#c084fc"}
+                        />
+                        <text
+                          x={node.depth === 0 ? p.x - 10 : p.x + 10}
+                          y={p.y + 3}
+                          text-anchor={node.depth === 0 ? "end" : "start"}
+                          fill="#f3ead8"
+                          font-size="10"
+                        >
+                          {node.name} ({node.version})
+                        </text>
+                      </g>
+                    );
+                  }}
+                </For>
+              </svg>
+            );
+          }}
+        </Show>
+      </div>
 
       <div class="ornate-card">
         <div class="oracle-card-head">

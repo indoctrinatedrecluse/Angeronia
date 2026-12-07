@@ -32,6 +32,13 @@ pub struct GitCommitNode {
     pub lane: usize,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct GitDiffPair {
+    pub file: String,
+    pub original: String,
+    pub modified: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GhWorkflowRun {
@@ -44,6 +51,14 @@ pub struct GhWorkflowRun {
     pub event: String,
     pub created_at: String,
     pub url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GhWorkflowDef {
+    pub id: u64,
+    pub name: String,
+    pub path: String,
+    pub state: String,
 }
 
 async fn run_git(root: &Path, args: &[&str]) -> Result<String, String> {
@@ -219,6 +234,21 @@ pub async fn git_diff(root: &Path, file: &str, staged: bool) -> Result<String, S
     Ok(truncate_bounded(&out, 16_384))
 }
 
+/// Returns `HEAD` vs working-tree file contents for side-by-side diffing.
+pub async fn git_diff_pair(root: &Path, file: &str) -> Result<GitDiffPair, String> {
+    let git_rel = file.replace('\\', "/");
+    let spec = format!("HEAD:{git_rel}");
+    let original = run_git(root, &["show", &spec]).await.unwrap_or_default();
+    let full_path = root.join(file);
+    let modified = std::fs::read_to_string(&full_path).unwrap_or_default();
+
+    Ok(GitDiffPair {
+        file: file.to_string(),
+        original: truncate_bounded(&original, 256_000),
+        modified: truncate_bounded(&modified, 256_000),
+    })
+}
+
 pub async fn git_stage(root: &Path, file: &str) -> Result<(), String> {
     run_git(root, &["add", "--", file]).await.map(|_| ())
 }
@@ -295,4 +325,61 @@ pub async fn gh_rerun_workflow(root: &Path, run_id: u64) -> Result<String, Strin
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
     }
     Ok(format!("Triggered rerun for workflow #{run_id}"))
+}
+
+pub async fn gh_list_workflow_defs(root: &Path) -> Result<Vec<GhWorkflowDef>, String> {
+    let out = Command::new("gh")
+        .args(["workflow", "list", "--json", "id,name,path,state"])
+        .current_dir(root)
+        .output()
+        .await
+        .map_err(|e| format!("gh workflow list failed: {e}"))?;
+
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+    serde_json::from_slice(&out.stdout)
+        .map_err(|e| format!("Failed parsing gh workflow definitions: {e}"))
+}
+
+pub async fn gh_dispatch_workflow(
+    root: &Path,
+    workflow_id: u64,
+    branch: &str,
+) -> Result<String, String> {
+    let mut args = vec![
+        "workflow".to_string(),
+        "run".to_string(),
+        workflow_id.to_string(),
+    ];
+    if !branch.trim().is_empty() {
+        args.push("--ref".to_string());
+        args.push(branch.trim().to_string());
+    }
+    let out = Command::new("gh")
+        .args(&args)
+        .current_dir(root)
+        .output()
+        .await
+        .map_err(|e| format!("Failed dispatching workflow: {e}"))?;
+
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+    Ok(format!("Dispatched workflow #{workflow_id}"))
+}
+
+pub async fn gh_view_run_logs(root: &Path, run_id: u64) -> Result<String, String> {
+    let out = Command::new("gh")
+        .args(["run", "view", &run_id.to_string(), "--log"])
+        .current_dir(root)
+        .output()
+        .await
+        .map_err(|e| format!("Failed fetching run logs: {e}"))?;
+
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    Ok(truncate_bounded(&text, 16_384))
 }

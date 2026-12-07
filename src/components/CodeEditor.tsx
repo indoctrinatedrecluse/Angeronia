@@ -117,6 +117,52 @@ const breakpointState = StateField.define<number[]>({
   },
 });
 
+class InlayHintWidget extends WidgetType {
+  constructor(readonly label: string) {
+    super();
+  }
+  eq(other: InlayHintWidget) {
+    return this.label === other.label;
+  }
+  toDOM() {
+    const span = document.createElement("span");
+    span.className = "cm-inlay-hint";
+    span.textContent = this.label;
+    return span;
+  }
+}
+
+const setInlayHintsEffect = StateEffect.define<LspInlayHint[]>();
+
+const inlayHintsField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(deco, tr) {
+    for (const ef of tr.effects) {
+      if (ef.is(setInlayHintsEffect)) {
+        const doc = tr.state.doc;
+        const widgets = ef.value
+          .filter((h) => h.line >= 1 && h.line <= doc.lines)
+          .map((h) => {
+            const lineInfo = doc.line(h.line);
+            const pos = Math.min(lineInfo.from + h.character, lineInfo.to);
+            return {
+              pos,
+              deco: Decoration.widget({
+                widget: new InlayHintWidget(h.label),
+                side: 1,
+              }).range(pos),
+            };
+          })
+          .sort((a, b) => a.pos - b.pos)
+          .map((x) => x.deco);
+        return Decoration.set(widgets, true);
+      }
+    }
+    return deco.map(tr.changes);
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+
 const setOracleInlineEffect = StateEffect.define<OracleInlinePreview[]>();
 
 const oracleInlineField = StateField.define<DecorationSet>({
@@ -161,6 +207,13 @@ interface LspLocation {
   path: string;
   line: number;
   column: number;
+}
+
+interface LspInlayHint {
+  line: number;
+  character: number;
+  label: string;
+  kind?: number;
 }
 
 interface CodeEditorProps {
@@ -334,6 +387,7 @@ export function CodeEditor(props: CodeEditorProps) {
       bracketMatching(),
       imperialRomanTheme,
       syntaxHighlighting(imperialHighlightStyle),
+      inlayHintsField,
       oracleInlineField,
       lspHoverExt(filePath),
       autocompletion({ override: [lspCompletionSource(filePath)] }),
@@ -461,6 +515,34 @@ export function CodeEditor(props: CodeEditorProps) {
     view.dispatch({
       effects: setBreakpointsEffect.of(bpLines),
     });
+  });
+
+  // Fetch rust-analyzer inlay hints on file/content changes
+  let hintTimer: number | undefined;
+  createEffect(() => {
+    const active = Boolean(props.lspActive);
+    const filePath = props.filePath;
+    void props.value;
+    window.clearTimeout(hintTimer);
+    if (!view || !active || !filePath.endsWith(".rs")) {
+      if (view) {
+        view.dispatch({ effects: setInlayHintsEffect.of([]) });
+      }
+      return;
+    }
+    const endLine = Math.max(1, view.state.doc.lines);
+    hintTimer = window.setTimeout(async () => {
+      try {
+        const hints = await invoke<LspInlayHint[]>("lsp_inlay_hints", {
+          path: filePath,
+          startLine: 0,
+          endLine,
+        });
+        view?.dispatch({ effects: setInlayHintsEffect.of(hints) });
+      } catch {
+        // Ignore transient inlay hint errors
+      }
+    }, 350);
   });
 
   onCleanup(() => {

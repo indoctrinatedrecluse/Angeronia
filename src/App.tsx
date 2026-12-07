@@ -41,6 +41,7 @@ import {
   Minus,
   Maximize2,
   Copy,
+  Columns2,
 } from "lucide-solid";
 import angeroniaIcon from "./assets/angeronia-icon.png";
 import {
@@ -70,6 +71,7 @@ import { RustToolsPanel } from "./components/RustToolsPanel";
 import { StudioToolsPanel } from "./components/StudioToolsPanel";
 import { MenuBar, MenuCategory } from "./components/MenuBar";
 import { HelpModalKind, HelpModals } from "./components/HelpModals";
+import { DiffView } from "./components/DiffView";
 import "./App.css";
 
 interface SanctumStatus {
@@ -182,6 +184,13 @@ export function App() {
 
   const [tabs, setTabs] = createSignal<OpenTab[]>([]);
   const [activeTabPath, setActiveTabPath] = createSignal<string | null>(null);
+  const [splitOpen, setSplitOpen] = createSignal(false);
+  const [splitTabPath, setSplitTabPath] = createSignal<string | null>(null);
+  const [activeDiff, setActiveDiff] = createSignal<{
+    file: string;
+    original: string;
+    modified: string;
+  } | null>(null);
   const [jumpTarget, setJumpTarget] = createSignal<JumpTarget | undefined>();
 
   const [rightPillar, setRightPillar] = createSignal<RightPillar>("oracle");
@@ -243,6 +252,10 @@ export function App() {
   };
 
   const activeTab = () => tabs().find((t) => t.path === activeTabPath()) ?? null;
+  const splitTab = () =>
+    tabs().find((t) => t.path === splitTabPath()) ??
+    tabs().find((t) => t.path !== activeTabPath()) ??
+    activeTab();
 
   const persistSession = () => {
     const root = workspaceRoot();
@@ -599,21 +612,18 @@ export function App() {
     }
   };
 
-  let lspChangeTimer: number | undefined;
-  const updateActiveContent = (next: string) => {
-    const current = activeTabPath();
-    if (!current) return;
+  const updateTabContent = (targetPath: string, next: string) => {
     let nextVer = 1;
     setTabs((prev) =>
       prev.map((t) => {
-        if (t.path !== current) return t;
+        if (t.path !== targetPath) return t;
         nextVer = t.version + 1;
         return { ...t, content: next, version: nextVer };
       })
     );
-    if (lspStatus().running && current.endsWith(".rs")) {
+    if (lspStatus().running && targetPath.endsWith(".rs")) {
       window.clearTimeout(lspChangeTimer);
-      const pathCopy = current;
+      const pathCopy = targetPath;
       const verCopy = nextVer;
       lspChangeTimer = window.setTimeout(() => {
         invoke("lsp_did_change", {
@@ -623,6 +633,13 @@ export function App() {
         }).catch(() => {});
       }, 140);
     }
+  };
+
+  let lspChangeTimer: number | undefined;
+  const updateActiveContent = (next: string) => {
+    const current = activeTabPath();
+    if (!current) return;
+    updateTabContent(current, next);
   };
 
   const insertSnippetIntoActiveTab = (snippetCode: string) => {
@@ -1385,6 +1402,7 @@ export function App() {
                     <div
                       class={`editor-tab ${activeTabPath() === tab.path ? "active" : ""}`}
                       onClick={() => {
+                        setActiveDiff(null);
                         setActiveTabPath(tab.path);
                         persistSession();
                       }}
@@ -1406,48 +1424,97 @@ export function App() {
                   );
                 }}
               </For>
+              <Show when={tabs().length > 0}>
+                <button
+                  type="button"
+                  class={`split-toggle-btn ${splitOpen() ? "active" : ""}`}
+                  onClick={() => setSplitOpen((v) => !v)}
+                  title="Toggle Split Editor Pane"
+                >
+                  <Columns2 size={13} />
+                  {splitOpen() ? "Unsplit" : "Split"}
+                </button>
+              </Show>
             </div>
 
             <Show
-              when={activeTab()}
+              when={!activeDiff()}
               fallback={
-                <div class="scriptorium-empty">
-                  <div class="ornate-welcome">
-                    <h2>🏛️ The Scriptorium Awaits</h2>
-                    <p>
-                      Open any Rust workspace on disk—or press{" "}
-                      <code>Ctrl+Shift+P</code> for the Command Palette and{" "}
-                      <code>Ctrl+P</code> for Quick Open.
-                    </p>
-                    <button class="imperial-btn primary" onClick={handleOpenFolder}>
-                      <FolderOpen size={15} />
-                      Open Rust Workspace
-                    </button>
-                  </div>
-                </div>
+                <DiffView
+                  file={activeDiff()!.file}
+                  original={activeDiff()!.original}
+                  modified={activeDiff()!.modified}
+                  onClose={() => setActiveDiff(null)}
+                />
               }
             >
-              {(tab) => (
-                <CodeEditor
-                  filePath={tab().path}
-                  value={tab().content}
-                  lspActive={lspStatus().running}
-                  diagnostics={activeFileDiagnostics()}
-                  oraclePreviews={activeOraclePreviews()}
-                  breakpointLines={activeBreakpointLines()}
-                  jumpTo={jumpTarget()}
-                  onChange={updateActiveContent}
-                  onSave={saveActiveTab}
-                  onToggleBreakpoint={(ln) => toggleBreakpoint(tab().path, ln)}
-                  onGotoLocation={(path, line, column) => {
-                    const parts = path.split(/[/\\]/);
-                    openFileInTab(path, parts[parts.length - 1] || path, {
-                      line,
-                      column,
-                    });
-                  }}
-                />
-              )}
+              <Show
+                when={activeTab()}
+                fallback={
+                  <div class="scriptorium-empty">
+                    <div class="ornate-welcome">
+                      <h2>🏛️ The Scriptorium Awaits</h2>
+                      <p>
+                        Open any Rust workspace on disk—or press{" "}
+                        <code>Ctrl+Shift+P</code> for the Command Palette and{" "}
+                        <code>Ctrl+P</code> for Quick Open.
+                      </p>
+                      <button class="imperial-btn primary" onClick={handleOpenFolder}>
+                        <FolderOpen size={15} />
+                        Open Rust Workspace
+                      </button>
+                    </div>
+                  </div>
+                }
+              >
+                {(tab) => (
+                  <div class={`editor-panes-grid ${splitOpen() ? "split" : ""}`}>
+                    <CodeEditor
+                      filePath={tab().path}
+                      value={tab().content}
+                      lspActive={lspStatus().running}
+                      diagnostics={activeFileDiagnostics()}
+                      oraclePreviews={activeOraclePreviews()}
+                      breakpointLines={activeBreakpointLines()}
+                      jumpTo={jumpTarget()}
+                      onChange={updateActiveContent}
+                      onSave={saveActiveTab}
+                      onToggleBreakpoint={(ln) => toggleBreakpoint(tab().path, ln)}
+                      onGotoLocation={(path, line, column) => {
+                        const parts = path.split(/[/\\]/);
+                        openFileInTab(path, parts[parts.length - 1] || path, {
+                          line,
+                          column,
+                        });
+                      }}
+                    />
+                    <Show when={splitOpen() && splitTab()}>
+                      {(sec) => (
+                        <div class="split-pane-col">
+                          <div class="split-pane-bar">
+                            <select
+                              class="imperial-select"
+                              value={sec().path}
+                              onChange={(e) => setSplitTabPath(e.currentTarget.value)}
+                            >
+                              <For each={tabs()}>
+                                {(t) => <option value={t.path}>{t.name}</option>}
+                              </For>
+                            </select>
+                          </div>
+                          <CodeEditor
+                            filePath={sec().path}
+                            value={sec().content}
+                            lspActive={lspStatus().running}
+                            onChange={(next) => updateTabContent(sec().path, next)}
+                            onSave={saveActiveTab}
+                          />
+                        </div>
+                      )}
+                    </Show>
+                  </div>
+                )}
+              </Show>
             </Show>
           </section>
 
@@ -1678,7 +1745,12 @@ export function App() {
             </Show>
 
             <Show when={rightPillar() === "annals"}>
-              <GitStudioPanel workspaceRoot={workspaceRoot()} />
+              <GitStudioPanel
+                workspaceRoot={workspaceRoot()}
+                onOpenSideBySideDiff={(file, original, modified) =>
+                  setActiveDiff({ file, original, modified })
+                }
+              />
             </Show>
 
             <Show when={rightPillar() === "search"}>

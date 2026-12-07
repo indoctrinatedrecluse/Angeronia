@@ -65,6 +65,104 @@ pub struct InstalledCrate {
     pub dev: bool,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct DepGraphNode {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub depth: u8,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DepGraphEdge {
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DepGraphData {
+    pub nodes: Vec<DepGraphNode>,
+    pub edges: Vec<DepGraphEdge>,
+}
+
+/// Builds a bounded dependency graph from `cargo_metadata` (workspace roots + direct + 1-hop deps).
+pub fn workspace_dependency_graph(root: &Path) -> Result<DepGraphData, String> {
+    let manifest = root.join("Cargo.toml");
+    if !manifest.exists() {
+        return Ok(DepGraphData {
+            nodes: Vec::new(),
+            edges: Vec::new(),
+        });
+    }
+
+    let meta = cargo_metadata::MetadataCommand::new()
+        .manifest_path(&manifest)
+        .exec()
+        .map_err(|e| format!("Failed resolving Cargo dependency graph: {e}"))?;
+
+    let mut pkg_by_id = HashMap::new();
+    for p in &meta.packages {
+        pkg_by_id.insert(p.id.repr.clone(), p);
+    }
+
+    let workspace_ids: std::collections::HashSet<String> = meta
+        .workspace_members
+        .iter()
+        .map(|m| m.repr.clone())
+        .collect();
+
+    let mut nodes = Vec::new();
+    let mut seen_nodes = std::collections::HashSet::new();
+    let mut edges = Vec::new();
+
+    if let Some(resolve) = &meta.resolve {
+        for rnode in &resolve.nodes {
+            if !workspace_ids.contains(&rnode.id.repr) {
+                continue;
+            }
+            if let Some(pkg) = pkg_by_id.get(&rnode.id.repr)
+                && seen_nodes.insert(pkg.name.to_string())
+            {
+                nodes.push(DepGraphNode {
+                    id: pkg.name.to_string(),
+                    name: pkg.name.to_string(),
+                    version: pkg.version.to_string(),
+                    depth: 0,
+                });
+            }
+
+            let from_name = pkg_by_id
+                .get(&rnode.id.repr)
+                .map(|p| p.name.to_string())
+                .unwrap_or_default();
+
+            for dep in &rnode.deps {
+                if let Some(dpkg) = pkg_by_id.get(&dep.pkg.repr) {
+                    let dep_name = dpkg.name.to_string();
+                    edges.push(DepGraphEdge {
+                        from: from_name.clone(),
+                        to: dep_name.clone(),
+                    });
+                    if seen_nodes.insert(dep_name.clone()) && nodes.len() < 36 {
+                        nodes.push(DepGraphNode {
+                            id: dep_name.clone(),
+                            name: dep_name,
+                            version: dpkg.version.to_string(),
+                            depth: if workspace_ids.contains(&dep.pkg.repr) {
+                                0
+                            } else {
+                                1
+                            },
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(DepGraphData { nodes, edges })
+}
+
 fn build_http_client() -> Result<Client, String> {
     Client::builder()
         .user_agent(USER_AGENT)

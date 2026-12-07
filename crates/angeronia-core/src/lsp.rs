@@ -46,6 +46,14 @@ pub struct LspLocation {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct LspInlayHint {
+    pub line: u32,
+    pub character: u32,
+    pub label: String,
+    pub kind: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LspEvent {
     Status(LspStatus),
@@ -212,6 +220,9 @@ impl LspManager {
                         "completionItem": {
                             "snippetSupport": false
                         }
+                    },
+                    "inlayHint": {
+                        "dynamicRegistration": false
                     },
                     "publishDiagnostics": {
                         "relatedInformation": false
@@ -428,6 +439,60 @@ impl LspManager {
         }
 
         Ok(None)
+    }
+
+    pub async fn inlay_hints(
+        &self,
+        path: &Path,
+        start_line: u32,
+        end_line: u32,
+    ) -> Result<Vec<LspInlayHint>, String> {
+        let res = self
+            .send_request(
+                "textDocument/inlayHint",
+                json!({
+                    "textDocument": { "uri": path_to_uri(path) },
+                    "range": {
+                        "start": { "line": start_line, "character": 0 },
+                        "end": { "line": end_line, "character": 0 }
+                    }
+                }),
+            )
+            .await?;
+
+        let Some(arr) = res.get("result").and_then(|r| r.as_array()) else {
+            return Ok(Vec::new());
+        };
+
+        Ok(arr
+            .iter()
+            .take(150)
+            .filter_map(|hint| {
+                let pos = hint.get("position")?;
+                let line = pos.get("line")?.as_u64()? as u32 + 1;
+                let character = pos.get("character")?.as_u64()? as u32;
+                let kind = hint.get("kind").and_then(|k| k.as_u64());
+                let label = if let Some(s) = hint.get("label").and_then(|l| l.as_str()) {
+                    s.to_string()
+                } else {
+                    let parts = hint.get("label").and_then(|l| l.as_array())?;
+                    parts
+                        .iter()
+                        .filter_map(|p| p.get("value").and_then(|v| v.as_str()))
+                        .collect::<Vec<_>>()
+                        .join("")
+                };
+                if label.is_empty() {
+                    return None;
+                }
+                Some(LspInlayHint {
+                    line,
+                    character,
+                    label,
+                    kind,
+                })
+            })
+            .collect())
     }
 
     pub async fn stop(&self) {

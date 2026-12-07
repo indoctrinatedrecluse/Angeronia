@@ -70,6 +70,146 @@ fn write_registry_install_dir(dir: &str) {
     }
 }
 
+#[cfg(target_os = "windows")]
+fn register_uninstall_entry(dest: &Path, uninstaller_path: &Path) {
+    use winreg::RegKey;
+    use winreg::enums::HKEY_CURRENT_USER;
+
+    let size_kb: u32 = fs::read_dir(dest)
+        .ok()
+        .map(|rd| {
+            rd.flatten()
+                .filter_map(|e| e.metadata().ok())
+                .map(|m| m.len() / 1024)
+                .sum::<u64>() as u32
+        })
+        .unwrap_or(20_000);
+
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    if let Ok((key, _)) =
+        hkcu.create_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Angeronia")
+    {
+        let exe = dest.join("angeronia.exe");
+        let _ = key.set_value("DisplayName", &"Angeronia IDE");
+        let _ = key.set_value("DisplayVersion", &env!("CARGO_PKG_VERSION"));
+        let _ = key.set_value("Publisher", &"Abhishek Mitra (indoctrinatedrecluse)");
+        let _ = key.set_value("DisplayIcon", &format!("{},0", exe.to_string_lossy()));
+        let _ = key.set_value("InstallLocation", &dest.to_string_lossy().to_string());
+        let _ = key.set_value(
+            "URLInfoAbout",
+            &"https://github.com/indoctrinatedrecluse/Angeronia",
+        );
+        let _ = key.set_value(
+            "UninstallString",
+            &format!("\"{}\" --uninstall", uninstaller_path.to_string_lossy()),
+        );
+        let _ = key.set_value(
+            "QuietUninstallString",
+            &format!(
+                "\"{}\" --uninstall --quiet",
+                uninstaller_path.to_string_lossy()
+            ),
+        );
+        let _ = key.set_value("NoModify", &1u32);
+        let _ = key.set_value("NoRepair", &1u32);
+        let _ = key.set_value("EstimatedSize", &size_kb);
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn register_uninstall_entry(_dest: &Path, _uninstaller_path: &Path) {}
+
+fn write_uninstaller_copy(dest_exe: &Path) {
+    let Ok(cur) = std::env::current_exe() else {
+        return;
+    };
+    let Ok(mut f) = File::open(&cur) else {
+        return;
+    };
+    let Ok(meta) = f.metadata() else {
+        return;
+    };
+    let file_len = meta.len();
+    let footer_len = (PAYLOAD_MAGIC.len() + 8) as u64;
+    let mut stub_len = file_len;
+
+    if file_len > footer_len && f.seek(SeekFrom::End(-(footer_len as i64))).is_ok() {
+        let mut footer = vec![0u8; footer_len as usize];
+        if f.read_exact(&mut footer).is_ok() && &footer[8..] == PAYLOAD_MAGIC {
+            let mut len_bytes = [0u8; 8];
+            len_bytes.copy_from_slice(&footer[..8]);
+            let payload_len = u64::from_le_bytes(len_bytes);
+            if payload_len > 0 && payload_len + footer_len <= file_len {
+                stub_len = file_len - footer_len - payload_len;
+            }
+        }
+    }
+
+    if f.seek(SeekFrom::Start(0)).is_ok()
+        && let Ok(mut out) = File::create(dest_exe)
+    {
+        let mut remaining = stub_len;
+        let mut buf = [0u8; 65536];
+        while remaining > 0 {
+            let to_read = remaining.min(buf.len() as u64) as usize;
+            let Ok(n) = f.read(&mut buf[..to_read]) else {
+                break;
+            };
+            if n == 0 {
+                break;
+            }
+            let _ = out.write_all(&buf[..n]);
+            remaining -= n as u64;
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn perform_uninstall(quiet: bool) {
+    use winreg::RegKey;
+    use winreg::enums::HKEY_CURRENT_USER;
+
+    let _ = run_hidden("taskkill", &["/F", "/IM", "angeronia.exe"]);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+
+    let install_dir = read_registry_install_dir();
+    let ps_clean = "$d = [Environment]::GetFolderPath('Desktop') + '\\Angeronia.lnk'; $s = [Environment]::GetFolderPath('Programs') + '\\Angeronia.lnk'; Remove-Item -Force -ErrorAction SilentlyContinue $d, $s";
+    let _ = run_hidden("powershell", &["-NoProfile", "-Command", ps_clean]);
+
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let _ = hkcu
+        .delete_subkey_all("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Angeronia");
+    if let Ok(key) = hkcu.open_subkey_with_flags("Software\\Angeronia", winreg::enums::KEY_WRITE) {
+        let _ = key.delete_value("InstallDir");
+    }
+
+    if let Some(dir) = install_dir {
+        let cmd_str = format!("ping 127.0.0.1 -n 2 >nul & rmdir /s /q \"{}\"", dir);
+        let mut cmd = Command::new("cmd");
+        cmd.args(["/c", &cmd_str]);
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let _ = cmd.spawn();
+    }
+
+    if !quiet {
+        let _ = run_hidden(
+            "powershell",
+            &[
+                "-NoProfile",
+                "-Command",
+                "Add-Type -AssemblyName PresentationFramework; [System.Windows.MessageBox]::Show('Angeronia IDE has been uninstalled. Your license/trial state remains preserved.', 'Angeronia Uninstaller') | Out-Null",
+            ],
+        );
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn perform_uninstall(_quiet: bool) {}
+
 #[cfg(not(target_os = "windows"))]
 fn write_registry_install_dir(_dir: &str) {}
 
@@ -192,6 +332,10 @@ fn perform_install(
     let _ = fs::remove_file(&tmp_zip);
 
     write_registry_install_dir(&dest_str);
+
+    let uninstaller_exe = dest.join("AngeroniaUninstall.exe");
+    write_uninstaller_copy(&uninstaller_exe);
+    register_uninstall_entry(&dest, &uninstaller_exe);
 
     let exe_path = dest.join("angeronia.exe");
     #[cfg(target_os = "windows")]
@@ -374,6 +518,11 @@ fn setup_html(default_dir: &str, is_update: bool) -> String {
 }
 
 fn main() {
+    if std::env::args().any(|a| a == "--uninstall") {
+        let quiet = std::env::args().any(|a| a == "--quiet");
+        perform_uninstall(quiet);
+        return;
+    }
     let is_update = std::env::args().any(|a| a == "--update");
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();

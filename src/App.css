@@ -112,13 +112,13 @@ body,
   }
 }
 
-.imperial-shell > *:not(.imperial-backdrop-layer):not(.palette-backdrop) {
+:where(.imperial-shell > *:not(.imperial-backdrop-layer):not(.palette-backdrop)) {
   position: relative;
   z-index: 1;
 }
 
 .imperial-shell > .imperial-header {
-  z-index: 60;
+  z-index: 120;
 }
 
 /* Top Imperial Header */
@@ -134,7 +134,7 @@ body,
   border-bottom: 1px solid var(--gold-dim);
   box-shadow: 0 4px 24px rgba(0, 0, 0, 0.65), inset 0 -1px 0 rgba(247, 216, 124, 0.12);
   position: relative;
-  z-index: 60;
+  z-index: 120;
 }
 
 .crest-group {
@@ -276,7 +276,7 @@ body,
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.15s ease, transform 0.15s ease;
-  z-index: 100;
+  z-index: 400;
 }
 
 [data-tip]:hover::after {

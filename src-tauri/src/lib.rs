@@ -978,9 +978,58 @@ async fn domain_remote_cargo(
     angeronia_core::domains::run_remote_cargo(&mode, &target, &remote_path, &cargo_args).await
 }
 
+#[tauri::command]
+fn license_get_state() -> angeronia_core::licensing::LicenseView {
+    angeronia_core::licensing::get_license_state()
+}
+
+#[tauri::command]
+fn license_reveal_key() -> Result<String, String> {
+    angeronia_core::licensing::reveal_license_key()
+}
+
+#[tauri::command]
+async fn license_activate(
+    license_key: String,
+    username: String,
+    password: String,
+) -> Result<angeronia_core::licensing::LicenseView, String> {
+    angeronia_core::licensing::activate_license(&license_key, &username, &password).await
+}
+
+#[tauri::command]
+async fn license_validate_heartbeat() -> angeronia_core::licensing::LicenseView {
+    angeronia_core::licensing::validate_license_heartbeat().await
+}
+
+#[tauri::command]
+async fn license_remove(
+    password: Option<String>,
+) -> Result<angeronia_core::licensing::LicenseView, String> {
+    angeronia_core::licensing::remove_license(password.as_deref()).await
+}
+
+#[tauri::command]
+async fn updater_check() -> Result<angeronia_core::updater::UpdateCheckResult, String> {
+    angeronia_core::updater::check_for_updates().await
+}
+
+#[tauri::command]
+async fn updater_download_and_install(
+    download_url: String,
+    asset_name: String,
+    on_progress: Channel<angeronia_core::updater::UpdateProgress>,
+) -> Result<(), String> {
+    angeronia_core::updater::download_and_install_update(&download_url, &asset_name, move |p| {
+        let _ = on_progress.send(p);
+    })
+    .await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     install_panic_hook();
+    angeronia_core::updater::cleanup_update_artifacts();
 
     let app_state = AppState {
         active_cargo_pid: Arc::new(Mutex::new(None)),
@@ -1108,7 +1157,14 @@ pub fn run() {
             domain_clipboard_read,
             domain_clipboard_write,
             domain_wsl_distros,
-            domain_remote_cargo
+            domain_remote_cargo,
+            license_get_state,
+            license_reveal_key,
+            license_activate,
+            license_validate_heartbeat,
+            license_remove,
+            updater_check,
+            updater_download_and_install
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

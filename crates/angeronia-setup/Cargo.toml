@@ -1,0 +1,14 @@
+[package]
+name = "angeronia-setup"
+version = "0.1.0"
+edition = "2024"
+description = "Theme-consistent Imperial Roman installer for Angeronia IDE"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tao = "0.38"
+wry = "0.58"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"

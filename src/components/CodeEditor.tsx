@@ -19,8 +19,30 @@ import { rust } from "@codemirror/lang-rust";
 import {
   bracketMatching,
   HighlightStyle,
+  StreamLanguage,
   syntaxHighlighting,
 } from "@codemirror/language";
+import { c, cpp } from "@codemirror/legacy-modes/mode/clike";
+import { clojure } from "@codemirror/legacy-modes/mode/clojure";
+import { css } from "@codemirror/legacy-modes/mode/css";
+import { diff } from "@codemirror/legacy-modes/mode/diff";
+import { dockerFile } from "@codemirror/legacy-modes/mode/dockerfile";
+import { erlang } from "@codemirror/legacy-modes/mode/erlang";
+import { fortran } from "@codemirror/legacy-modes/mode/fortran";
+import { gas } from "@codemirror/legacy-modes/mode/gas";
+import { go } from "@codemirror/legacy-modes/mode/go";
+import { haskell } from "@codemirror/legacy-modes/mode/haskell";
+import { javascript, json, typescript } from "@codemirror/legacy-modes/mode/javascript";
+import { lua } from "@codemirror/legacy-modes/mode/lua";
+import { perl } from "@codemirror/legacy-modes/mode/perl";
+import { protobuf } from "@codemirror/legacy-modes/mode/protobuf";
+import { python } from "@codemirror/legacy-modes/mode/python";
+import { shell } from "@codemirror/legacy-modes/mode/shell";
+import { sqlite } from "@codemirror/legacy-modes/mode/sql";
+import { toml } from "@codemirror/legacy-modes/mode/toml";
+import { wast } from "@codemirror/legacy-modes/mode/wast";
+import { xml } from "@codemirror/legacy-modes/mode/xml";
+import { yaml } from "@codemirror/legacy-modes/mode/yaml";
 import { autocompletion, CompletionContext } from "@codemirror/autocomplete";
 import { Diagnostic, lintGutter, setDiagnostics } from "@codemirror/lint";
 import { tags } from "@lezer/highlight";
@@ -263,9 +285,151 @@ interface LspCodeAction {
   edits: LspTextEdit[];
 }
 
+export const SUPPORTED_LANGUAGES = [
+  "rust",
+  "typescript",
+  "javascript",
+  "python",
+  "cpp",
+  "c",
+  "go",
+  "zig",
+  "nim",
+  "gleam",
+  "elixir",
+  "haskell",
+  "ocaml",
+  "erlang",
+  "clojure",
+  "lua",
+  "fortran",
+  "perl",
+  "sql",
+  "toml",
+  "yaml",
+  "json",
+  "html",
+  "css",
+  "shell",
+  "dockerfile",
+  "protobuf",
+  "assembly",
+  "wat",
+  "diff",
+] as const;
+
+function resolveLanguageExtension(filePath: string, overrideLang?: string) {
+  const ext = filePath.split(".").pop()?.toLowerCase() ?? "";
+  const base = filePath.split(/[/\\]/).pop()?.toLowerCase() ?? "";
+  const lang = overrideLang || (base === "dockerfile" ? "dockerfile" : ext);
+  switch (lang) {
+    case "rs":
+    case "rust":
+      return rust();
+    case "ts":
+    case "tsx":
+    case "typescript":
+      return StreamLanguage.define(typescript);
+    case "js":
+    case "jsx":
+    case "mjs":
+    case "javascript":
+      return StreamLanguage.define(javascript);
+    case "json":
+      return StreamLanguage.define(json);
+    case "py":
+    case "pyi":
+    case "python":
+      return StreamLanguage.define(python);
+    case "c":
+    case "h":
+      return StreamLanguage.define(c);
+    case "cpp":
+    case "hpp":
+    case "cc":
+    case "cxx":
+    case "zig":
+    case "nim":
+    case "gleam":
+      return StreamLanguage.define(cpp);
+    case "go":
+      return StreamLanguage.define(go);
+    case "hs":
+    case "lhs":
+    case "haskell":
+    case "ocaml":
+    case "ml":
+    case "mli":
+      return StreamLanguage.define(haskell);
+    case "erl":
+    case "hrl":
+    case "erlang":
+    case "ex":
+    case "exs":
+    case "elixir":
+      return StreamLanguage.define(erlang);
+    case "clj":
+    case "cljs":
+    case "cljc":
+    case "clojure":
+      return StreamLanguage.define(clojure);
+    case "lua":
+      return StreamLanguage.define(lua);
+    case "f90":
+    case "f95":
+    case "f03":
+    case "f":
+    case "fortran":
+      return StreamLanguage.define(fortran);
+    case "pl":
+    case "pm":
+    case "perl":
+      return StreamLanguage.define(perl);
+    case "sql":
+      return StreamLanguage.define(sqlite);
+    case "toml":
+      return StreamLanguage.define(toml);
+    case "yaml":
+    case "yml":
+      return StreamLanguage.define(yaml);
+    case "html":
+    case "htm":
+    case "xml":
+    case "svg":
+      return StreamLanguage.define(xml);
+    case "css":
+    case "scss":
+      return StreamLanguage.define(css);
+    case "sh":
+    case "bash":
+    case "zsh":
+    case "ps1":
+    case "shell":
+      return StreamLanguage.define(shell);
+    case "dockerfile":
+      return StreamLanguage.define(dockerFile);
+    case "proto":
+    case "protobuf":
+      return StreamLanguage.define(protobuf);
+    case "s":
+    case "asm":
+    case "assembly":
+      return StreamLanguage.define(gas);
+    case "wat":
+    case "wast":
+      return StreamLanguage.define(wast);
+    case "diff":
+    case "patch":
+      return StreamLanguage.define(diff);
+    default:
+      return null;
+  }
+}
+
 interface CodeEditorProps {
   filePath: string;
   value: string;
+  languageOverride?: string;
   lspActive?: boolean;
   diagnostics?: EditorDiagnostic[];
   oraclePreviews?: OracleInlinePreview[];
@@ -350,6 +514,7 @@ export function CodeEditor(props: CodeEditorProps) {
   let containerRef: HTMLDivElement | undefined;
   let view: EditorView | undefined;
   let currentLoadedPath = "";
+  let currentLoadedLang = "";
   const [quickFixes, setQuickFixes] = createSignal<LspCodeAction[]>([]);
   const [quickFixCoords, setQuickFixCoords] = createSignal<{ x: number; y: number } | null>(null);
   const [quickFixStatus, setQuickFixStatus] = createSignal("");
@@ -432,7 +597,6 @@ export function CodeEditor(props: CodeEditorProps) {
   };
 
   const buildState = (doc: string, filePath: string) => {
-    const isRust = filePath.endsWith(".rs");
     const extensions = [
       breakpointState,
       coverageState,
@@ -563,8 +727,9 @@ export function CodeEditor(props: CodeEditorProps) {
       }),
     ];
 
-    if (isRust) {
-      extensions.push(rust());
+    const langExt = resolveLanguageExtension(filePath, props.languageOverride);
+    if (langExt) {
+      extensions.push(langExt);
     }
 
     return EditorState.create({ doc, extensions });
@@ -573,6 +738,7 @@ export function CodeEditor(props: CodeEditorProps) {
   onMount(() => {
     if (!containerRef) return;
     currentLoadedPath = props.filePath;
+    currentLoadedLang = props.languageOverride ?? "";
     view = new EditorView({
       state: buildState(props.value, props.filePath),
       parent: containerRef,
@@ -582,10 +748,12 @@ export function CodeEditor(props: CodeEditorProps) {
   createEffect(() => {
     const nextPath = props.filePath;
     const nextVal = props.value;
+    const nextLang = props.languageOverride ?? "";
     if (!view) return;
 
-    if (nextPath !== currentLoadedPath) {
+    if (nextPath !== currentLoadedPath || nextLang !== currentLoadedLang) {
       currentLoadedPath = nextPath;
+      currentLoadedLang = nextLang;
       view.setState(buildState(nextVal, nextPath));
     } else if (view.state.doc.toString() !== nextVal) {
       view.dispatch({

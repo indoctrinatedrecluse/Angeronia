@@ -52,6 +52,7 @@ import {
   CodeEditor,
   JumpTarget,
   OracleInlinePreview,
+  SUPPORTED_LANGUAGES,
 } from "./components/CodeEditor";
 import { FileTree, WorkspaceNode } from "./components/FileTree";
 import { TerminalPanel } from "./components/TerminalPanel";
@@ -88,6 +89,9 @@ import {
   KeymapBindings,
   ThemeSettings,
 } from "./components/ClipboardAndThemePanel";
+import { LicenseBadge, LicenseView } from "./components/LicenseBadge";
+import { LicenseModal } from "./components/LicenseModal";
+import { UpdateCheckResult, UpdaterModal } from "./components/UpdaterModal";
 import "./App.css";
 
 interface SanctumStatus {
@@ -350,6 +354,33 @@ export function App() {
   const [apiKeysOpen, setApiKeysOpen] = createSignal(false);
   const [aiProviders, setAiProviders] = createSignal<ProviderConfigView[]>([]);
 
+  // Licensing & Auto-Updater state
+  const [licenseState, setLicenseState] = createSignal<LicenseView>({
+    tier: "trial",
+    is_paid: false,
+    locked: false,
+    lock_reason: null,
+    status: "trial",
+    masked_key: "TRIAL-60D-LEFT",
+    has_stored_key: false,
+    username: "Evaluation User",
+    hwid: "ANG-LOCAL",
+    trial_days_left: 60,
+    expires_at: null,
+    message: "60-day Evaluation Trial",
+    license_text: "",
+  });
+  const [licenseModalOpen, setLicenseModalOpen] = createSignal(false);
+  const [updaterOpen, setUpdaterOpen] = createSignal(false);
+  const [updateCheck, setUpdateCheck] = createSignal<UpdateCheckResult | null>(null);
+  const [languageOverrides, setLanguageOverrides] = createSignal<Record<string, string>>({});
+
+  const isPaid = () => licenseState().is_paid;
+  const activeLanguageOverride = () => {
+    const p = activeTabPath();
+    return p ? languageOverrides()[p] : undefined;
+  };
+
   const refreshSanctumLogs = async () => {
     try {
       const entries = await invoke<BoundedLogEntry[]>("get_sanctum_logs");
@@ -394,6 +425,24 @@ export function App() {
       const res = await invoke<SanctumStatus>("sanctum_status");
       setStatus(res);
       await refreshSanctumLogs();
+
+      // Load persistent license state & validate heartbeat in background
+      invoke<LicenseView>("license_get_state")
+        .then((lv) => setLicenseState(lv))
+        .catch(() => {});
+      invoke<LicenseView>("license_validate_heartbeat")
+        .then((lv) => setLicenseState(lv))
+        .catch(() => {});
+
+      // Check for updates once on app launch
+      invoke<UpdateCheckResult>("updater_check")
+        .then((upd) => {
+          setUpdateCheck(upd);
+          if (upd.update_available) {
+            setUpdaterOpen(true);
+          }
+        })
+        .catch(() => {});
 
       unlistenFs = await listen("codex:fs-changed", () => {
         refreshManifestAndTree();
@@ -1005,7 +1054,33 @@ export function App() {
     },
     { id: "help-docs", category: "Help", label: "Sanctum Documentation", run: () => setHelpModal("docs") },
     { id: "help-shortcuts", category: "Help", label: "Keyboard Shortcuts", run: () => setHelpModal("shortcuts") },
+    { id: "help-license", category: "Help", label: "License & Activation...", run: () => setLicenseModalOpen(true) },
+    { id: "help-updates", category: "Help", label: "Check for Updates...", run: () => setUpdaterOpen(true) },
     { id: "help-about", category: "Help", label: "About Angeronia", run: () => setHelpModal("about") },
+    {
+      id: "lang-auto",
+      category: "Language",
+      label: "Language: Auto-Detect Syntax Highlighting",
+      run: () => {
+        const p = activeTabPath();
+        if (!p) return;
+        setLanguageOverrides((prev) => {
+          const next = { ...prev };
+          delete next[p];
+          return next;
+        });
+      },
+    },
+    ...SUPPORTED_LANGUAGES.map((lang) => ({
+      id: `lang-${lang}`,
+      category: "Language",
+      label: `Language: Switch Syntax Highlighting -> ${lang}`,
+      run: () => {
+        const p = activeTabPath();
+        if (!p) return;
+        setLanguageOverrides((prev) => ({ ...prev, [p]: lang }));
+      },
+    })),
     { id: "win-min", category: "Window", label: "Minimize Window", run: minimizeWindow },
     { id: "win-max", category: "Window", label: "Maximize / Restore Window", run: toggleMaximizeWindow },
     { id: "win-close", category: "Window", label: "Close Angeronia", run: closeWindow },
@@ -1084,6 +1159,9 @@ export function App() {
         { label: "Documentation", run: () => setHelpModal("docs") },
         { label: "Keyboard Shortcuts", run: () => setHelpModal("shortcuts") },
         { label: "", divider: true },
+        { label: "License & Activation...", run: () => setLicenseModalOpen(true) },
+        { label: "Check for Updates...", run: () => setUpdaterOpen(true) },
+        { label: "", divider: true },
         { label: "About Angeronia", run: () => setHelpModal("about") },
       ],
     },
@@ -1141,6 +1219,20 @@ export function App() {
         open={apiKeysOpen()}
         onClose={() => setApiKeysOpen(false)}
         onProvidersUpdated={setAiProviders}
+      />
+
+      <LicenseModal
+        open={licenseModalOpen()}
+        license={licenseState()}
+        onClose={() => setLicenseModalOpen(false)}
+        onLicenseUpdated={(next) => setLicenseState(next)}
+      />
+
+      <UpdaterModal
+        open={updaterOpen()}
+        initialCheck={updateCheck()}
+        onClose={() => setUpdaterOpen(false)}
+        onChecked={(res) => setUpdateCheck(res)}
       />
 
       <Show when={pendingCloseTab()}>
@@ -1328,6 +1420,12 @@ export function App() {
           </div>
 
           <div class="header-group">
+            <LicenseBadge
+              tier={licenseState().tier}
+              trialDaysLeft={licenseState().trial_days_left}
+              compact
+              onClick={() => setLicenseModalOpen(true)}
+            />
             <button
               class="imperial-btn"
               onClick={() => {
@@ -1650,6 +1748,7 @@ export function App() {
                     <CodeEditor
                       filePath={tab().path}
                       value={tab().content}
+                      languageOverride={activeLanguageOverride()}
                       lspActive={lspStatus().running}
                       diagnostics={activeFileDiagnostics()}
                       oraclePreviews={activeOraclePreviews()}
@@ -1902,6 +2001,40 @@ export function App() {
           </div>
 
           <div class="oracle-scroll">
+            <Show
+              when={
+                isPaid() ||
+                rightPillar() === "pantheon" ||
+                rightPillar() === "search" ||
+                rightPillar() === "logs"
+              }
+              fallback={
+                <div class="ornate-card paid-gate-card">
+                  <h3>👑 Paid License Required</h3>
+                  <p class="muted">
+                    UI extensions &amp; studios require an active{" "}
+                    <strong>USER</strong>, <strong>DEV</strong>, or{" "}
+                    <strong>ADMIN</strong> license. Language support, syntax
+                    highlighting, snippets, terminal, and Cargo Forge remain
+                    unlocked in Trial mode.
+                  </p>
+                  <div class="badge-row" style={{ "margin-top": "10px" }}>
+                    <LicenseBadge
+                      tier={licenseState().tier}
+                      trialDaysLeft={licenseState().trial_days_left}
+                      onClick={() => setLicenseModalOpen(true)}
+                    />
+                    <button
+                      type="button"
+                      class="imperial-btn primary"
+                      onClick={() => setLicenseModalOpen(true)}
+                    >
+                      Activate Paid License
+                    </button>
+                  </div>
+                </div>
+              }
+            >
             <Show when={rightPillar() === "oracle"}>
               <OraclePanel
                 snippets={oracleSnippets()}
@@ -2043,6 +2176,7 @@ export function App() {
                 }}
               />
             </Show>
+            </Show>
           </div>
         </aside>
       </main>
@@ -2056,6 +2190,12 @@ export function App() {
             : `Tauri v2 Monolith • Edition ${status().rust_edition}`}
         </span>
         <span class="lsp-status-pill" title={lspStatus().message}>
+          <LicenseBadge
+            tier={licenseState().tier}
+            trialDaysLeft={licenseState().trial_days_left}
+            compact
+            onClick={() => setLicenseModalOpen(true)}
+          />
           <Show when={pantheonMissing() > 0}>
             <span class="gold-badge">{pantheonMissing()} toolchain missing</span>
           </Show>

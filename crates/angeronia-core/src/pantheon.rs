@@ -18,6 +18,7 @@ pub enum ExtensionCategory {
     Cli,
     Core,
     Studio,
+    Language,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -60,6 +61,8 @@ pub struct ExtensionManifest {
     pub builtin: bool,
     pub keybindings: Vec<String>,
     pub snippet_hooks: Vec<String>,
+    #[serde(default)]
+    pub file_extensions: Vec<String>,
     pub crate_constraints: Vec<CrateConstraint>,
     pub requirements: Vec<ToolchainRequirement>,
 }
@@ -84,6 +87,7 @@ pub enum ConflictKind {
     Keybinding,
     SnippetHook,
     CrateConstraint,
+    FileExtension,
 }
 
 /// A detected conflict between two enabled extensions.
@@ -257,6 +261,7 @@ pub fn builtin_extensions() -> Vec<ExtensionManifest> {
             builtin: true,
             keybindings: vec!["Ctrl+Shift+B".to_string()],
             snippet_hooks: vec!["webview-preview".to_string()],
+            file_extensions: vec![],
             crate_constraints: vec![CrateConstraint {
                 crate_name: "tauri".to_string(),
                 major_version: "2".to_string(),
@@ -296,6 +301,7 @@ pub fn builtin_extensions() -> Vec<ExtensionManifest> {
             builtin: true,
             keybindings: vec!["Ctrl+Shift+W".to_string()],
             snippet_hooks: vec!["wasm-preview".to_string()],
+            file_extensions: vec![],
             crate_constraints: vec![CrateConstraint {
                 crate_name: "leptos".to_string(),
                 major_version: "0.7".to_string(),
@@ -336,6 +342,7 @@ pub fn builtin_extensions() -> Vec<ExtensionManifest> {
             builtin: true,
             keybindings: vec!["Ctrl+Shift+W".to_string()],
             snippet_hooks: vec!["wasm-preview".to_string()],
+            file_extensions: vec![],
             crate_constraints: vec![CrateConstraint {
                 crate_name: "dioxus".to_string(),
                 major_version: "0.6".to_string(),
@@ -362,6 +369,7 @@ pub fn builtin_extensions() -> Vec<ExtensionManifest> {
             builtin: true,
             keybindings: vec!["Ctrl+Shift+S".to_string()],
             snippet_hooks: vec!["http-probe".to_string()],
+            file_extensions: vec![],
             crate_constraints: vec![CrateConstraint {
                 crate_name: "tokio".to_string(),
                 major_version: "1".to_string(),
@@ -388,6 +396,7 @@ pub fn builtin_extensions() -> Vec<ExtensionManifest> {
             builtin: true,
             keybindings: vec![],
             snippet_hooks: vec![],
+            file_extensions: vec![],
             crate_constraints: vec![CrateConstraint {
                 crate_name: "tokio".to_string(),
                 major_version: "1".to_string(),
@@ -414,6 +423,7 @@ pub fn builtin_extensions() -> Vec<ExtensionManifest> {
             builtin: true,
             keybindings: vec![],
             snippet_hooks: vec!["canvas-preview".to_string()],
+            file_extensions: vec![],
             crate_constraints: vec![CrateConstraint {
                 crate_name: "bevy".to_string(),
                 major_version: "0.15".to_string(),
@@ -443,6 +453,7 @@ pub fn builtin_extensions() -> Vec<ExtensionManifest> {
             builtin: true,
             keybindings: vec![],
             snippet_hooks: vec!["tui-pty".to_string()],
+            file_extensions: vec![],
             crate_constraints: vec![CrateConstraint {
                 crate_name: "ratatui".to_string(),
                 major_version: "0.29".to_string(),
@@ -470,6 +481,7 @@ pub fn builtin_extensions() -> Vec<ExtensionManifest> {
             builtin: true,
             keybindings: vec![],
             snippet_hooks: vec![],
+            file_extensions: vec![],
             crate_constraints: vec![CrateConstraint {
                 crate_name: "serde".to_string(),
                 major_version: "1".to_string(),
@@ -497,6 +509,7 @@ pub fn builtin_extensions() -> Vec<ExtensionManifest> {
             builtin: true,
             keybindings: vec![],
             snippet_hooks: vec![],
+            file_extensions: vec![],
             crate_constraints: vec![CrateConstraint {
                 crate_name: "clap".to_string(),
                 major_version: "4".to_string(),
@@ -524,6 +537,7 @@ pub fn builtin_extensions() -> Vec<ExtensionManifest> {
             builtin: true,
             keybindings: vec![],
             snippet_hooks: vec![],
+            file_extensions: vec![],
             crate_constraints: vec![CrateConstraint {
                 crate_name: "tokio".to_string(),
                 major_version: "1".to_string(),
@@ -540,6 +554,7 @@ pub fn builtin_extensions() -> Vec<ExtensionManifest> {
             builtin: true,
             keybindings: vec![],
             snippet_hooks: vec!["wasm-preview".to_string()],
+            file_extensions: vec![],
             crate_constraints: vec![],
             requirements: vec![ToolchainRequirement {
                 id: "req-wasm-pack".to_string(),
@@ -564,6 +579,7 @@ pub fn builtin_extensions() -> Vec<ExtensionManifest> {
             builtin: true,
             keybindings: vec![],
             snippet_hooks: vec![],
+            file_extensions: vec![],
             crate_constraints: vec![],
             requirements: vec![],
         },
@@ -578,6 +594,7 @@ pub fn builtin_extensions() -> Vec<ExtensionManifest> {
             builtin: true,
             keybindings: vec![],
             snippet_hooks: vec![],
+            file_extensions: vec![],
             crate_constraints: vec![],
             requirements: vec![],
         },
@@ -592,6 +609,7 @@ pub fn builtin_extensions() -> Vec<ExtensionManifest> {
             builtin: true,
             keybindings: vec![],
             snippet_hooks: vec![],
+            file_extensions: vec![],
             crate_constraints: vec![],
             requirements: vec![],
         },
@@ -606,6 +624,7 @@ pub fn builtin_extensions() -> Vec<ExtensionManifest> {
             builtin: true,
             keybindings: vec!["Ctrl+Alt+I".to_string()],
             snippet_hooks: vec!["ir-inspector".to_string()],
+            file_extensions: vec![],
             crate_constraints: vec![],
             requirements: vec![
                 ToolchainRequirement {
@@ -643,6 +662,7 @@ pub fn builtin_extensions() -> Vec<ExtensionManifest> {
             builtin: true,
             keybindings: vec!["Ctrl+.".to_string()],
             snippet_hooks: vec![],
+            file_extensions: vec![],
             crate_constraints: vec![],
             requirements: vec![
                 ToolchainRequirement {
@@ -735,6 +755,7 @@ pub fn builtin_extensions() -> Vec<ExtensionManifest> {
             builtin: true,
             keybindings: vec![],
             snippet_hooks: vec![],
+            file_extensions: vec![],
             crate_constraints: vec![],
             requirements: vec![
                 ToolchainRequirement {
@@ -772,6 +793,7 @@ pub fn builtin_extensions() -> Vec<ExtensionManifest> {
             builtin: true,
             keybindings: vec!["Ctrl+Alt+D".to_string()],
             snippet_hooks: vec![],
+            file_extensions: vec![],
             crate_constraints: vec![],
             requirements: vec![],
         },
@@ -786,6 +808,7 @@ pub fn builtin_extensions() -> Vec<ExtensionManifest> {
             builtin: true,
             keybindings: vec!["Ctrl+Alt+B".to_string()],
             snippet_hooks: vec![],
+            file_extensions: vec![],
             crate_constraints: vec![],
             requirements: vec![],
         },
@@ -800,6 +823,7 @@ pub fn builtin_extensions() -> Vec<ExtensionManifest> {
             builtin: true,
             keybindings: vec!["Ctrl+Shift+V".to_string()],
             snippet_hooks: vec![],
+            file_extensions: vec![],
             crate_constraints: vec![],
             requirements: vec![],
         },
@@ -814,6 +838,7 @@ pub fn builtin_extensions() -> Vec<ExtensionManifest> {
             builtin: true,
             keybindings: vec![],
             snippet_hooks: vec![],
+            file_extensions: vec![],
             crate_constraints: vec![],
             requirements: vec![
                 ToolchainRequirement {
@@ -851,10 +876,84 @@ pub fn builtin_extensions() -> Vec<ExtensionManifest> {
             builtin: true,
             keybindings: vec![],
             snippet_hooks: vec![],
+            file_extensions: vec![],
             crate_constraints: vec![],
             requirements: vec![],
         },
+        lang_pack("lang-ts", "TypeScript & JavaScript", "ts,tsx,js,jsx,mjs", "tsc", "--version", "https://www.typescriptlang.org/"),
+        lang_pack("lang-python", "Python", "py,pyi", "python", "--version", "https://www.python.org/downloads/"),
+        lang_pack("lang-cpp", "C & C++ (GCC / Clang)", "c,h,cpp,hpp,cc,cxx", "g++", "--version", "https://clang.llvm.org/"),
+        lang_pack("lang-go", "Go", "go", "go", "version", "https://go.dev/dl/"),
+        lang_pack("lang-zig", "Zig", "zig", "zig", "version", "https://ziglang.org/download/"),
+        lang_pack("lang-nim", "Nim", "nim,nims", "nim", "--version", "https://nim-lang.org/install.html"),
+        lang_pack("lang-gleam", "Gleam", "gleam", "gleam", "--version", "https://gleam.run/getting-started/installing/"),
+        lang_pack("lang-elixir", "Elixir", "ex,exs", "elixir", "--version", "https://elixir-lang.org/install.html"),
+        lang_pack("lang-haskell", "Haskell (GHC)", "hs,lhs", "ghc", "--version", "https://www.haskell.org/ghcup/"),
+        lang_pack("lang-ocaml", "OCaml", "ml,mli", "ocaml", "-version", "https://ocaml.org/install"),
+        lang_pack("lang-erlang", "Erlang", "erl,hrl", "erl", "-version", "https://www.erlang.org/downloads"),
+        lang_pack("lang-clojure", "Clojure", "clj,cljs,cljc", "clojure", "--version", "https://clojure.org/guides/install_clojure"),
+        lang_pack("lang-lua", "Lua", "lua", "lua", "-v", "https://www.lua.org/download.html"),
+        lang_pack("lang-fortran", "Fortran (GFortran)", "f90,f95,f03,f", "gfortran", "--version", "https://gcc.gnu.org/fortran/"),
+        lang_pack("lang-perl", "Perl", "pl,pm", "perl", "-v", "https://www.perl.org/get.html"),
+        lang_pack("lang-sql", "SQL & SQLite", "sql", "sqlite3", "--version", "https://www.sqlite.org/download.html"),
+        lang_pack_no_bin("lang-web", "HTML, CSS, YAML, TOML & Markdown", "html,htm,css,scss,yaml,yml,toml,md,json"),
+        lang_pack_no_bin("lang-systems", "Assembly (GAS/x86), WAT, Dockerfile & Protobuf", "s,asm,wat,dockerfile,proto"),
     ]
+}
+
+fn lang_pack(
+    id: &str,
+    name: &str,
+    exts: &str,
+    bin: &str,
+    ver_arg: &str,
+    url: &str,
+) -> ExtensionManifest {
+    ExtensionManifest {
+        id: id.to_string(),
+        name: format!("{name} Language Support"),
+        version: "1.0.0".to_string(),
+        category: ExtensionCategory::Language,
+        description: format!(
+            "Syntax highlighting, snippets, and compiler detection for {name} (included in Trial & Paid)."
+        ),
+        enabled: true,
+        builtin: true,
+        keybindings: vec![],
+        snippet_hooks: vec![],
+        file_extensions: exts.split(',').map(|s| s.trim().to_string()).collect(),
+        crate_constraints: vec![],
+        requirements: vec![ToolchainRequirement {
+            id: format!("req-{id}"),
+            name: bin.to_string(),
+            kind: RequirementKind::Binary,
+            check_cmd: Some(bin.to_string()),
+            version_args: vec![ver_arg.to_string()],
+            rustup_target: None,
+            crate_name: None,
+            specific_url: Some(url.to_string()),
+            generic_url: url.to_string(),
+        }],
+    }
+}
+
+fn lang_pack_no_bin(id: &str, name: &str, exts: &str) -> ExtensionManifest {
+    ExtensionManifest {
+        id: id.to_string(),
+        name: format!("{name} Language Support"),
+        version: "1.0.0".to_string(),
+        category: ExtensionCategory::Language,
+        description: format!(
+            "Syntax highlighting and snippets for {name} (included in Trial & Paid)."
+        ),
+        enabled: true,
+        builtin: true,
+        keybindings: vec![],
+        snippet_hooks: vec![],
+        file_extensions: exts.split(',').map(|s| s.trim().to_string()).collect(),
+        crate_constraints: vec![],
+        requirements: vec![],
+    }
 }
 
 /// Loads custom extension manifests from `<workspace>/.angeronia/extensions/*.json`
@@ -1093,6 +1192,21 @@ pub fn detect_conflicts(
                         id,
                         kind: ConflictKind::SnippetHook,
                         resource: hook.clone(),
+                        extension_a: a.id.clone(),
+                        extension_b: b.id.clone(),
+                        resolved_winner: winner,
+                    });
+                }
+            }
+
+            for ext in &a.file_extensions {
+                if b.file_extensions.contains(ext) {
+                    let id = format!("ext:{}:{}:{}", ext, a.id, b.id);
+                    let winner = res_map.get(id.as_str()).map(|s| (*s).to_string());
+                    conflicts.push(ExtensionConflict {
+                        id,
+                        kind: ConflictKind::FileExtension,
+                        resource: format!(".{ext}"),
                         extension_a: a.id.clone(),
                         extension_b: b.id.clone(),
                         resolved_winner: winner,

@@ -7,6 +7,7 @@ pub mod forge;
 pub mod forum;
 pub mod fs;
 pub mod git_studio;
+pub mod licensing;
 pub mod logging;
 pub mod lsp;
 pub mod oracle;
@@ -15,6 +16,7 @@ pub mod pty;
 pub mod rust_tools;
 pub mod search;
 pub mod studio;
+pub mod updater;
 
 use serde::Serialize;
 

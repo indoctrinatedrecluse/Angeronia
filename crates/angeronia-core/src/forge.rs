@@ -119,6 +119,28 @@ pub async fn run_cargo_action<F>(
 where
     F: Fn(ForgeEvent) + Send + Sync + 'static,
 {
+    run_cargo_action_with_features(
+        root, action, release, bin, target, false, false, None, active_pid, on_event,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn run_cargo_action_with_features<F>(
+    root: &Path,
+    action: CargoAction,
+    release: bool,
+    bin: Option<String>,
+    target: Option<String>,
+    all_features: bool,
+    no_default_features: bool,
+    features: Option<String>,
+    active_pid: Arc<Mutex<Option<u32>>>,
+    on_event: F,
+) -> Result<(), String>
+where
+    F: Fn(ForgeEvent) + Send + Sync + 'static,
+{
     let start = Instant::now();
     let subcmd = action.as_subcommand();
 
@@ -132,6 +154,19 @@ where
     }
     if release {
         args.push("--release".to_string());
+    }
+    if all_features {
+        args.push("--all-features".to_string());
+    } else {
+        if no_default_features {
+            args.push("--no-default-features".to_string());
+        }
+        if let Some(ref f) = features
+            && !f.trim().is_empty()
+        {
+            args.push("--features".to_string());
+            args.push(f.trim().to_string());
+        }
     }
     if let Some(ref tgt) = target
         && !tgt.is_empty()

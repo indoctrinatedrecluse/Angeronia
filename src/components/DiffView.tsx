@@ -9,6 +9,7 @@ interface DiffViewProps {
   file: string;
   original: string;
   modified: string;
+  onApplyModified?: (file: string, modified: string) => void;
   onClose: () => void;
 }
 
@@ -60,11 +61,22 @@ export function DiffView(props: DiffViewProps) {
     <div class="diff-stage">
       <div class="diff-header">
         <span>
-          ⚖️ Side-by-Side Diff: <strong>{props.file}</strong> (HEAD vs Working Tree)
+          ⚖️ Side-by-Side Diff: <strong>{props.file}</strong>
         </span>
-        <button type="button" class="imperial-btn" onClick={props.onClose}>
+        <div class="badge-row" style={{ margin: 0 }}>
+          {props.onApplyModified && (
+            <button
+              type="button"
+              class="imperial-btn primary"
+              onClick={() => props.onApplyModified?.(props.file, props.modified)}
+            >
+              Apply Change to Editor
+            </button>
+          )}
+          <button type="button" class="imperial-btn" onClick={props.onClose}>
           <X size={12} /> Close Diff
         </button>
+        </div>
       </div>
       <div class="diff-host" ref={hostRef} />
     </div>

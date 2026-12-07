@@ -15,8 +15,7 @@ use angeronia_core::dap::{
     BreakpointSpec, DapEvent, DapManager, DapStatus, StackFrameItem, VariableItem,
 };
 use angeronia_core::forge::{
-    CargoAction, CargoWorkspaceInfo, ForgeEvent, inspect_cargo_workspace, run_cargo_action,
-    stop_cargo_process,
+    CargoAction, CargoWorkspaceInfo, ForgeEvent, inspect_cargo_workspace, stop_cargo_process,
 };
 use angeronia_core::forum::{
     CrateDetail, CrateSource, CrateSummary, DepGraphData, InstalledCrate, default_sources,
@@ -110,6 +109,7 @@ fn save_file(path: String, content: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn run_forge(
     state: State<'_, AppState>,
     root: String,
@@ -117,15 +117,21 @@ async fn run_forge(
     release: bool,
     bin: Option<String>,
     target: Option<String>,
+    all_features: Option<bool>,
+    no_default_features: Option<bool>,
+    features: Option<String>,
     on_event: Channel<ForgeEvent>,
 ) -> Result<(), String> {
     let pid_ref = Arc::clone(&state.active_cargo_pid);
-    run_cargo_action(
+    angeronia_core::forge::run_cargo_action_with_features(
         &PathBuf::from(root),
         action,
         release,
         bin,
         target,
+        all_features.unwrap_or(false),
+        no_default_features.unwrap_or(false),
+        features,
         pid_ref,
         move |event| {
             let _ = on_event.send(event);
@@ -1026,6 +1032,151 @@ async fn updater_download_and_install(
     .await
 }
 
+#[tauri::command]
+async fn lsp_start_for_file(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    root: String,
+    file_path: String,
+) -> Result<LspStatus, String> {
+    let Some(spec) = angeronia_core::polyglot::detect_lsp_for_file(Path::new(&file_path)) else {
+        return Ok(LspStatus {
+            available: false,
+            running: false,
+            message: "No external LSP configured for this file type.".to_string(),
+        });
+    };
+    let arg_refs: Vec<&str> = spec.args.iter().map(|s| s.as_str()).collect();
+    state
+        .lsp
+        .start_with_command(Path::new(&root), &spec.command, &arg_refs, move |ev| {
+            let _ = app.emit("lsp:event", ev);
+        })
+        .await
+}
+
+#[tauri::command]
+async fn lsp_find_references(
+    state: State<'_, AppState>,
+    path: String,
+    line: u32,
+    character: u32,
+) -> Result<Vec<angeronia_core::lsp::LspReferenceItem>, String> {
+    state
+        .lsp
+        .find_references(Path::new(&path), line, character)
+        .await
+}
+
+#[tauri::command]
+async fn lsp_rename_symbol(
+    state: State<'_, AppState>,
+    path: String,
+    line: u32,
+    character: u32,
+    new_name: String,
+) -> Result<Vec<angeronia_core::lsp::LspTextEdit>, String> {
+    state
+        .lsp
+        .rename_symbol(Path::new(&path), line, character, &new_name)
+        .await
+}
+
+#[tauri::command]
+fn lsp_apply_edits(edits: Vec<angeronia_core::lsp::LspTextEdit>) -> Result<Vec<String>, String> {
+    angeronia_core::lsp::apply_workspace_edits(&edits)
+}
+
+#[tauri::command]
+fn rust_breadcrumbs(source: String, line: u32) -> Vec<angeronia_core::rust_tools::BreadcrumbItem> {
+    angeronia_core::rust_tools::extract_rust_breadcrumbs(&source, line)
+}
+
+#[tauri::command]
+async fn polyglot_run_file(
+    file_path: String,
+    workspace_root: Option<String>,
+) -> angeronia_core::polyglot::PolyglotRunReport {
+    let ws = workspace_root.filter(|s| !s.is_empty()).map(PathBuf::from);
+    angeronia_core::polyglot::run_polyglot_file(Path::new(&file_path), ws.as_deref()).await
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn pty_spawn_session(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    session_id: String,
+    cwd: String,
+    profile: Option<String>,
+    cols: u16,
+    rows: u16,
+    on_data: Channel<Vec<u8>>,
+) -> Result<(), String> {
+    let sid = session_id.clone();
+    state.pty.spawn_session(
+        &session_id,
+        &PathBuf::from(cwd),
+        profile.as_deref(),
+        cols,
+        rows,
+        move |bytes| {
+            let _ = on_data.send(bytes);
+        },
+        move || {
+            let _ = app.emit("pty:exited", &sid);
+        },
+    )
+}
+
+#[tauri::command]
+fn pty_write_session(
+    state: State<'_, AppState>,
+    session_id: String,
+    data: String,
+) -> Result<(), String> {
+    state.pty.write_session(&session_id, data.as_bytes())
+}
+
+#[tauri::command]
+fn pty_resize_session(
+    state: State<'_, AppState>,
+    session_id: String,
+    cols: u16,
+    rows: u16,
+) -> Result<(), String> {
+    state.pty.resize_session(&session_id, cols, rows)
+}
+
+#[tauri::command]
+fn pty_kill_session(state: State<'_, AppState>, session_id: String) {
+    state.pty.kill_session(&session_id);
+}
+
+#[tauri::command]
+async fn forum_check_outdated(root: String) -> Result<String, String> {
+    angeronia_core::forum::check_outdated_crates(Path::new(&root)).await
+}
+
+#[tauri::command]
+fn workspace_scan_todos(root: String) -> Result<Vec<angeronia_core::search::TodoItem>, String> {
+    angeronia_core::search::scan_workspace_todos(Path::new(&root))
+}
+
+#[tauri::command]
+async fn domain_docker_status(root: String) -> angeronia_core::domains::DockerStatusReport {
+    angeronia_core::domains::docker_status(Path::new(&root)).await
+}
+
+#[tauri::command]
+async fn domain_docker_action(
+    root: String,
+    action: String,
+    target: Option<String>,
+) -> angeronia_core::rust_tools::ToolCommandReport {
+    angeronia_core::domains::docker_action(Path::new(&root), &action, target.as_deref()).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     install_panic_hook();
@@ -1164,7 +1315,21 @@ pub fn run() {
             license_validate_heartbeat,
             license_remove,
             updater_check,
-            updater_download_and_install
+            updater_download_and_install,
+            lsp_start_for_file,
+            lsp_find_references,
+            lsp_rename_symbol,
+            lsp_apply_edits,
+            rust_breadcrumbs,
+            polyglot_run_file,
+            pty_spawn_session,
+            pty_write_session,
+            pty_resize_session,
+            pty_kill_session,
+            forum_check_outdated,
+            workspace_scan_todos,
+            domain_docker_status,
+            domain_docker_action
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

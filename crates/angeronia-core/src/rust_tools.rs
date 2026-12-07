@@ -850,6 +850,65 @@ pub async fn run_flamegraph(root: &Path, bin_target: Option<&str>) -> Flamegraph
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct BreadcrumbItem {
+    pub kind: String,
+    pub name: String,
+    pub line: u32,
+}
+
+/// Extracts enclosing Rust symbol breadcrumbs (`mod`, `struct`, `enum`, `trait`, `impl`, `fn`) for `line` (1-based).
+pub fn extract_rust_breadcrumbs(source: &str, line: u32) -> Vec<BreadcrumbItem> {
+    let mut parser = Parser::new();
+    if parser
+        .set_language(&tree_sitter_rust::LANGUAGE.into())
+        .is_err()
+    {
+        return Vec::new();
+    }
+    let Some(tree) = parser.parse(source, None) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let target_row = line.saturating_sub(1) as usize;
+    collect_breadcrumbs(tree.root_node(), source.as_bytes(), target_row, &mut out);
+    out
+}
+
+fn collect_breadcrumbs(node: Node, bytes: &[u8], target_row: usize, out: &mut Vec<BreadcrumbItem>) {
+    let start_row = node.start_position().row;
+    let end_row = node.end_position().row;
+    if target_row < start_row || target_row > end_row {
+        return;
+    }
+
+    let kind = node.kind();
+    let label = match kind {
+        "mod_item" | "struct_item" | "enum_item" | "trait_item" | "function_item" => node
+            .child_by_field_name("name")
+            .and_then(|n| n.utf8_text(bytes).ok())
+            .map(|s| (kind.trim_end_matches("_item").to_string(), s.to_string())),
+        "impl_item" => node
+            .child_by_field_name("type")
+            .and_then(|n| n.utf8_text(bytes).ok())
+            .map(|s| ("impl".to_string(), s.to_string())),
+        _ => None,
+    };
+
+    if let Some((k, name)) = label {
+        out.push(BreadcrumbItem {
+            kind: k,
+            name,
+            line: (start_row as u32) + 1,
+        });
+    }
+
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        collect_breadcrumbs(child, bytes, target_row, out);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

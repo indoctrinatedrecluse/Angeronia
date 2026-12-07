@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-07
+### Added
+- **LSP Navigation & Refactoring Pro (`F2`, `Shift+F12`, Breadcrumbs):** Added `textDocument/rename` inline rename popover with atomic multi-file `lsp_apply_edits`, `textDocument/references` panel (`Refs & Marks`), and live `tree-sitter-rust` clickable symbol breadcrumbs above CodeMirror 6.
+- **Polyglot Active-File Runner (`F5`) & Multi-LSP Bridge:** Added `polyglot_run_file` executing Rust, Python, Go, Zig, TypeScript/JS, C/C++, Lua, Haskell, Elixir, Nim, Fortran, Perl, Bash, and PowerShell files directly, plus `lsp_start_for_file` to attach `rust-analyzer`, `zls`, `gopls`, `clangd`, `pyright-langserver`, or `typescript-language-server` per file type.
+- **Multi-Tab Terminal Profiles & Split PTY:** Upgraded `PtyManager` to support named concurrent sessions with `+ Shell`, `+ Bash`, and `+ WSL2` profiles and side-by-side split terminal view.
+- **Cargo Feature Matrix & Outdated Crate Auditor:** Added `--all-features`, `--no-default-features`, and `--features` controls to The Forge bar, plus `Check Outdated` (`cargo outdated` / `cargo update --dry-run`) in The Forum.
+- **Workspace `TODO` / `SAFETY:` Radar & Gutter Bookmarks (`Ctrl+Alt+K`):** Added project-wide `.gitignore`-aware `TODO`/`FIXME`/`HACK`/`BUG`/`SAFETY:` scanner in SearchPanel and persistent line bookmarks.
+- **Docker & DevContainer Studio:** Added `Dockerfile`/`Compose`/`.devcontainer` detection, container list (`docker ps`), image build, `compose up/down`, container logs, and stop controls in Domain Studios.
+- **Release Checksums & One-Click Diff Apply:** Added `Apply Change to Editor` button in `DiffView` and automated `SHA256SUMS-*.txt` generation across Windows, macOS, and Linux jobs in `.github/workflows/release.yml`.
+
 ## [0.1.1] - 2026-12-07
 ### Fixed
 - **Modal Backdrop Layout Collapse (`src/App.css`):** Fixed `.imperial-shell > *:not(.imperial-backdrop-layer)` overriding `.palette-backdrop` from `position: fixed` to `position: relative` inside the root CSS Grid, which collapsed the main workspace when opening **License**, **Updater**, **Help**, **API Keys**, or **Command Palette** modals.

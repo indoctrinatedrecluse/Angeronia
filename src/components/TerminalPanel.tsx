@@ -7,6 +7,8 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import "@xterm/xterm/css/xterm.css";
 
 interface TerminalPanelProps {
+  sessionId?: string;
+  profile?: string;
   cwd: string;
   respawnNonce: number;
   clearNonce?: number;
@@ -26,6 +28,8 @@ export function TerminalPanel(props: TerminalPanelProps) {
   let lastNonce = -1;
   let lastClearNonce = -1;
 
+  const sid = () => props.sessionId ?? "main";
+
   const spawnShell = async (cwd: string) => {
     if (!term || !fitAddon || !cwd) return;
     setExited(false);
@@ -38,8 +42,10 @@ export function TerminalPanel(props: TerminalPanelProps) {
     };
 
     try {
-      await invoke("pty_spawn", {
+      await invoke("pty_spawn_session", {
+        sessionId: sid(),
         cwd,
+        profile: props.profile ?? null,
         cols: term.cols,
         rows: term.rows,
         onData: channel,
@@ -114,7 +120,7 @@ export function TerminalPanel(props: TerminalPanelProps) {
         navigator.clipboard
           ?.readText()
           .then((text) => {
-            if (text) invoke("pty_write", { data: text }).catch(() => {});
+            if (text) invoke("pty_write_session", { sessionId: sid(), data: text }).catch(() => {});
           })
           .catch(() => {});
         ev.preventDefault();
@@ -145,7 +151,7 @@ export function TerminalPanel(props: TerminalPanelProps) {
 
     term.onData((data) => {
       if (!exited()) {
-        invoke("pty_write", { data }).catch(() => {});
+        invoke("pty_write_session", { sessionId: sid(), data }).catch(() => {});
       }
     });
 
@@ -153,13 +159,18 @@ export function TerminalPanel(props: TerminalPanelProps) {
       if (!fitAddon || !term) return;
       fitAddon.fit();
       props.onSizeChange?.(term.cols, term.rows);
-      invoke("pty_resize", { cols: term.cols, rows: term.rows }).catch(() => {});
+      invoke("pty_resize_session", {
+        sessionId: sid(),
+        cols: term.cols,
+        rows: term.rows,
+      }).catch(() => {});
     });
     resizeObserver.observe(hostRef);
 
     let unlistenExit: UnlistenFn | undefined;
     try {
-      unlistenExit = await listen("pty:exited", () => {
+      unlistenExit = await listen<string>("pty:exited", (ev) => {
+        if (ev.payload && ev.payload !== sid()) return;
         setExited(true);
         term?.writeln("\r\n\x1b[33m[The Forge PTY exited cleanly]\x1b[0m");
       });

@@ -545,6 +545,39 @@ pub fn remove_crate_from_manifest(root: &Path, name: &str, dev: bool) -> Result<
     Ok(())
 }
 
+/// Checks for outdated/updatable crates via `cargo outdated` or `cargo update --dry-run`.
+pub async fn check_outdated_crates(root: &Path) -> Result<String, String> {
+    let outdated = tokio::process::Command::new("cargo")
+        .args(["outdated", "--root-deps-only"])
+        .current_dir(root)
+        .output()
+        .await;
+    if let Ok(out) = outdated
+        && out.status.success()
+    {
+        return Ok(String::from_utf8_lossy(&out.stdout).trim().to_string());
+    }
+
+    let dry = tokio::process::Command::new("cargo")
+        .args(["update", "--dry-run"])
+        .current_dir(root)
+        .output()
+        .await
+        .map_err(|e| format!("Failed to run cargo update --dry-run: {e}"))?;
+    let combined = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&dry.stdout),
+        String::from_utf8_lossy(&dry.stderr)
+    )
+    .trim()
+    .to_string();
+    Ok(if combined.is_empty() {
+        "All Cargo.lock dependencies are up to date.".to_string()
+    } else {
+        combined
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

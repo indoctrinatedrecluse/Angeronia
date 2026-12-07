@@ -772,6 +772,115 @@ async fn run_cli_tool(
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct DockerStatusReport {
+    pub docker_available: bool,
+    pub has_dockerfile: bool,
+    pub has_compose: bool,
+    pub has_devcontainer: bool,
+    pub containers_output: String,
+}
+
+/// Inspects workspace Docker/DevContainer files and lists running containers via `docker ps`.
+pub async fn docker_status(root: &Path) -> DockerStatusReport {
+    let has_dockerfile = root.join("Dockerfile").exists();
+    let has_compose = root.join("docker-compose.yml").exists()
+        || root.join("docker-compose.yaml").exists()
+        || root.join("compose.yml").exists();
+    let has_devcontainer = root
+        .join(".devcontainer")
+        .join("devcontainer.json")
+        .exists();
+
+    let rep = run_cli_tool(
+        "docker",
+        &[
+            "ps",
+            "--format",
+            "table {{.ID}}\t{{.Image}}\t{{.Status}}\t{{.Names}}",
+        ],
+        Some(root),
+        "Docker CLI is not installed or daemon is not running.",
+        10,
+    )
+    .await;
+
+    DockerStatusReport {
+        docker_available: rep.available && rep.success,
+        has_dockerfile,
+        has_compose,
+        has_devcontainer,
+        containers_output: rep.output,
+    }
+}
+
+/// Runs Docker/Compose actions (`build`, `compose-up`, `compose-down`, `stop`, `logs`) safely.
+pub async fn docker_action(root: &Path, action: &str, target: Option<&str>) -> ToolCommandReport {
+    let tgt = target.map(str::trim).unwrap_or("");
+    match action {
+        "build" => {
+            let tag = if tgt.is_empty() {
+                "angeronia-app:latest"
+            } else {
+                tgt
+            };
+            run_cli_tool(
+                "docker",
+                &["build", "-t", tag, "."],
+                Some(root),
+                "Docker CLI is not installed.",
+                60,
+            )
+            .await
+        }
+        "compose-up" => {
+            run_cli_tool(
+                "docker",
+                &["compose", "up", "-d"],
+                Some(root),
+                "Docker Compose unavailable.",
+                60,
+            )
+            .await
+        }
+        "compose-down" => {
+            run_cli_tool(
+                "docker",
+                &["compose", "down"],
+                Some(root),
+                "Docker Compose unavailable.",
+                45,
+            )
+            .await
+        }
+        "stop" if !tgt.is_empty() => {
+            run_cli_tool(
+                "docker",
+                &["stop", tgt],
+                Some(root),
+                "Docker unavailable.",
+                20,
+            )
+            .await
+        }
+        "logs" if !tgt.is_empty() => {
+            run_cli_tool(
+                "docker",
+                &["logs", "--tail", "80", tgt],
+                Some(root),
+                "Docker unavailable.",
+                15,
+            )
+            .await
+        }
+        _ => ToolCommandReport {
+            available: true,
+            success: false,
+            output: "Specify a valid Docker action and container/image target.".to_string(),
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

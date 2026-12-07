@@ -51,6 +51,7 @@ import angeroniaIcon from "./assets/angeronia-icon.png";
 import {
   CodeEditor,
   JumpTarget,
+  LspReferenceItem,
   OracleInlinePreview,
   SUPPORTED_LANGUAGES,
 } from "./components/CodeEditor";
@@ -170,7 +171,20 @@ type ForgeEvent =
   | { kind: "stderr"; line: string }
   | { kind: "finished"; success: boolean; code: number; duration_ms: number };
 
-type ForgeTab = "terminal" | "diagnostics" | "output";
+type ForgeTab = "terminal" | "diagnostics" | "output" | "refs";
+
+interface BreadcrumbItem {
+  kind: string;
+  name: string;
+  line: number;
+}
+
+interface TerminalTabSpec {
+  id: string;
+  label: string;
+  profile: string;
+  nonce: number;
+}
 type RightPillar =
   | "oracle"
   | "forum"
@@ -374,6 +388,128 @@ export function App() {
   const [updaterOpen, setUpdaterOpen] = createSignal(false);
   const [updateCheck, setUpdateCheck] = createSignal<UpdateCheckResult | null>(null);
   const [languageOverrides, setLanguageOverrides] = createSignal<Record<string, string>>({});
+
+  // Breadcrumbs, References, Bookmarks, Cargo Features & Multi-Terminal
+  const [breadcrumbs, setBreadcrumbs] = createSignal<BreadcrumbItem[]>([]);
+  const [referencesList, setReferencesList] = createSignal<LspReferenceItem[]>([]);
+  const [bookmarks, setBookmarks] = createSignal<Record<string, number[]>>(
+    (() => {
+      try {
+        return JSON.parse(localStorage.getItem("angeronia.bookmarks.v1") || "{}");
+      } catch {
+        return {};
+      }
+    })(),
+  );
+  createEffect(() => {
+    localStorage.setItem("angeronia.bookmarks.v1", JSON.stringify(bookmarks()));
+  });
+
+  const [cargoAllFeatures, setCargoAllFeatures] = createSignal(false);
+  const [cargoNoDefault, setCargoNoDefault] = createSignal(false);
+  const [cargoFeaturesText, setCargoFeaturesText] = createSignal("");
+
+  const [terminalTabs, setTerminalTabs] = createSignal<TerminalTabSpec[]>([
+    { id: "main", label: "Default Shell", profile: "default", nonce: 0 },
+  ]);
+  const [activeTermId, setActiveTermId] = createSignal("main");
+  const [splitTermId, setSplitTermId] = createSignal<string | null>(null);
+
+  const toggleBookmark = (path: string, line: number) => {
+    setBookmarks((prev) => {
+      const list = prev[path] ?? [];
+      const next = list.includes(line)
+        ? list.filter((l) => l !== line)
+        : [...list, line].sort((a, b) => a - b);
+      return { ...prev, [path]: next };
+    });
+  };
+
+  const refreshBreadcrumbs = (line: number) => {
+    const tab = activeTab();
+    if (!tab || !tab.path.endsWith(".rs")) {
+      setBreadcrumbs([]);
+      return;
+    }
+    invoke<BreadcrumbItem[]>("rust_breadcrumbs", {
+      source: tab.content,
+      line,
+    })
+      .then(setBreadcrumbs)
+      .catch(() => setBreadcrumbs([]));
+  };
+
+  const runPolyglotActiveFile = async () => {
+    const tab = activeTab();
+    if (!tab) return;
+    if (tab.content !== tab.savedContent) {
+      await invoke("save_file", { path: tab.path, content: tab.content }).catch(() => {});
+    }
+    setForgeTab("output");
+    setLogs((prev) => [...prev, { text: `$ Running ${tab.name}...`, kind: "cmd" }]);
+    try {
+      const rep = await invoke<{
+        language: string;
+        command_line: string;
+        available: boolean;
+        success: boolean;
+        exit_code: number;
+        duration_ms: number;
+        output: string;
+      }>("polyglot_run_file", {
+        filePath: tab.path,
+        workspaceRoot: workspaceRoot() || null,
+      });
+      setLogs((prev) => [
+        ...prev,
+        { text: `[${rep.language}] ${rep.command_line}`, kind: "cmd" },
+        { text: rep.output, kind: rep.success ? "stdout" : "stderr" },
+        {
+          text: `Exited (${rep.exit_code}) in ${rep.duration_ms} ms`,
+          kind: rep.success ? "ok" : "err",
+        },
+      ]);
+    } catch (err) {
+      setLogs((prev) => [...prev, { text: String(err), kind: "err" }]);
+    }
+  };
+
+  const attachLspForActiveFile = async () => {
+    const tab = activeTab();
+    const root = workspaceRoot();
+    if (!tab || !root) return;
+    try {
+      const st = await invoke<LspStatus>("lsp_start_for_file", {
+        root,
+        filePath: tab.path,
+      });
+      setLspStatus(st);
+    } catch (err) {
+      setLspStatus({ available: false, running: false, message: String(err) });
+    }
+  };
+
+  const addTerminalTab = (profile: string, label: string) => {
+    const id = `term-${Date.now()}`;
+    setTerminalTabs((prev) => [...prev, { id, label, profile, nonce: 0 }]);
+    setActiveTermId(id);
+    setForgeTab("terminal");
+  };
+
+  const closeTerminalTab = async (id: string) => {
+    await invoke("pty_kill_session", { sessionId: id }).catch(() => {});
+    if (splitTermId() === id) setSplitTermId(null);
+    setTerminalTabs((prev) => {
+      const remaining = prev.filter((t) => t.id !== id);
+      if (remaining.length === 0) {
+        return [{ id: "main", label: "Default Shell", profile: "default", nonce: 0 }];
+      }
+      if (activeTermId() === id) {
+        setActiveTermId(remaining[0].id);
+      }
+      return remaining;
+    });
+  };
 
   // Bounded Pane Resizers (±30% max of base size)
   const [sidebarWidth, setSidebarWidth] = createSignal(235);
@@ -1023,6 +1159,9 @@ export function App() {
         release: releaseMode(),
         bin: selectedBin() || null,
         target: targetTriple() === "native" ? null : targetTriple(),
+        allFeatures: cargoAllFeatures(),
+        noDefaultFeatures: cargoNoDefault(),
+        features: cargoFeaturesText().trim() || null,
         onEvent: channel,
       });
     } catch (err) {
@@ -1088,6 +1227,12 @@ export function App() {
         persistSession();
       },
     },
+    { id: "polyglot-run", category: "Forge", label: "Polyglot: Run Active File", shortcut: "F5", run: runPolyglotActiveFile },
+    { id: "multi-lsp", category: "Language", label: "LSP: Attach Language Server for Active File", run: attachLspForActiveFile },
+    { id: "refs-tab", category: "Editor", label: "View References & Bookmarks", run: () => setForgeTab("refs") },
+    { id: "term-new-ps", category: "Forge", label: "Terminal: New PowerShell Tab", run: () => addTerminalTab("powershell", "PowerShell") },
+    { id: "term-new-bash", category: "Forge", label: "Terminal: New Git Bash / Bash Tab", run: () => addTerminalTab("git-bash", "Bash") },
+    { id: "term-new-wsl", category: "Forge", label: "Terminal: New WSL2 Tab", run: () => addTerminalTab("wsl", "WSL2") },
     { id: "help-docs", category: "Help", label: "Sanctum Documentation", run: () => setHelpModal("docs") },
     { id: "help-shortcuts", category: "Help", label: "Keyboard Shortcuts", run: () => setHelpModal("shortcuts") },
     { id: "help-license", category: "Help", label: "License & Activation...", run: () => setLicenseModalOpen(true) },
@@ -1244,7 +1389,7 @@ export function App() {
 
       <HelpModals
         active={helpModal()}
-        appVersion="0.1.1"
+        appVersion="0.1.2"
         rustEdition={status().rust_edition}
         modules={status().modules}
         commands={paletteCommands()}
@@ -1453,6 +1598,15 @@ export function App() {
                 Run
               </button>
             </Show>
+            <button
+              class="imperial-btn"
+              disabled={!activeTab()}
+              onClick={runPolyglotActiveFile}
+              data-tip="Polyglot Run (F5) — Compile & run active file (.py, .go, .zig, .ts, .c, .cpp, .rs, etc.)"
+            >
+              <Play size={14} />
+              File
+            </button>
           </div>
 
           <div class="header-group">
@@ -1769,6 +1923,19 @@ export function App() {
                   file={activeDiff()!.file}
                   original={activeDiff()!.original}
                   modified={activeDiff()!.modified}
+                  onApplyModified={async (file, modified) => {
+                    const existing = tabs().find((t) => t.path === file);
+                    if (existing) {
+                      updateTabContent(file, modified);
+                    }
+                    await invoke("save_file", { path: file, content: modified }).catch(() => {});
+                    setTabs((prev) =>
+                      prev.map((t) =>
+                        t.path === file ? { ...t, content: modified, savedContent: modified } : t,
+                      ),
+                    );
+                    setActiveDiff(null);
+                  }}
                   onClose={() => setActiveDiff(null)}
                 />
               }
@@ -1793,7 +1960,27 @@ export function App() {
                 }
               >
                 {(tab) => (
-                  <div class={`editor-panes-grid ${splitOpen() ? "split" : ""}`}>
+                  <div style={{ display: "flex", "flex-direction": "column", height: "100%", "min-height": 0 }}>
+                    <Show when={breadcrumbs().length > 0}>
+                      <div class="breadcrumbs-bar">
+                        <span class="crumb-file">{tab().name}</span>
+                        <For each={breadcrumbs()}>
+                          {(bc) => (
+                            <>
+                              <span class="crumb-sep">›</span>
+                              <button
+                                type="button"
+                                class="crumb-btn"
+                                onClick={() => jumpInActiveFile(bc.line)}
+                              >
+                                <span class="gold-badge">{bc.kind}</span> {bc.name}
+                              </button>
+                            </>
+                          )}
+                        </For>
+                      </div>
+                    </Show>
+                  <div class={`editor-panes-grid ${splitOpen() ? "split" : ""}`} style={{ flex: 1, "min-height": 0 }}>
                     <CodeEditor
                       filePath={tab().path}
                       value={tab().content}
@@ -1802,6 +1989,7 @@ export function App() {
                       diagnostics={activeFileDiagnostics()}
                       oraclePreviews={activeOraclePreviews()}
                       breakpointLines={activeBreakpointLines()}
+                      bookmarkLines={bookmarks()[tab().path] ?? []}
                       coveredLines={activeCoverage().covered}
                       uncoveredLines={activeCoverage().uncovered}
                       insertTextSignal={insertTextSignal()}
@@ -1809,6 +1997,25 @@ export function App() {
                       onChange={updateActiveContent}
                       onSave={saveActiveTab}
                       onToggleBreakpoint={(ln) => toggleBreakpoint(tab().path, ln)}
+                      onToggleBookmark={(ln) => toggleBookmark(tab().path, ln)}
+                      onCursorLineChange={refreshBreadcrumbs}
+                      onShowReferences={(refs) => {
+                        setReferencesList(refs);
+                        setForgeTab("refs");
+                      }}
+                      onWorkspaceModified={async () => {
+                        await refreshManifestAndTree();
+                        for (const openT of tabs()) {
+                          const fresh = await invoke<string>("read_file", { path: openT.path }).catch(() => null);
+                          if (fresh !== null) {
+                            setTabs((prev) =>
+                              prev.map((x) =>
+                                x.path === openT.path ? { ...x, content: fresh, savedContent: fresh } : x,
+                              ),
+                            );
+                          }
+                        }
+                      }}
                       onCopyText={recordClipboardEntry}
                       onGotoLocation={(path, line, column) => {
                         const parts = path.split(/[/\\]/);
@@ -1842,6 +2049,7 @@ export function App() {
                         </div>
                       )}
                     </Show>
+                  </div>
                   </div>
                 )}
               </Show>
@@ -1882,10 +2090,108 @@ export function App() {
                   <TerminalIcon size={13} />
                   Terminal
                 </button>
+                <button
+                  class={`forge-tab ${forgeTab() === "refs" ? "active" : ""}`}
+                  onClick={() => setForgeTab("refs")}
+                  data-tip="Find All References (Shift+F12) & Bookmarks (Ctrl+Alt+K)"
+                >
+                  Refs &amp; Marks ({referencesList().length})
+                </button>
               </div>
+
+              <Show when={forgeTab() === "diagnostics" || forgeTab() === "output"}>
+                <div class="terminal-toolbar">
+                  <label style={{ display: "inline-flex", "align-items": "center", gap: "4px", "font-size": "11px" }}>
+                    <input
+                      type="checkbox"
+                      checked={cargoAllFeatures()}
+                      onChange={(e) => setCargoAllFeatures(e.currentTarget.checked)}
+                    />
+                    --all-features
+                  </label>
+                  <label style={{ display: "inline-flex", "align-items": "center", gap: "4px", "font-size": "11px" }}>
+                    <input
+                      type="checkbox"
+                      checked={cargoNoDefault()}
+                      onChange={(e) => setCargoNoDefault(e.currentTarget.checked)}
+                    />
+                    --no-default
+                  </label>
+                  <input
+                    class="imperial-input"
+                    style={{ width: "140px", padding: "3px 7px", "font-size": "11px" }}
+                    value={cargoFeaturesText()}
+                    onInput={(e) => setCargoFeaturesText(e.currentTarget.value)}
+                    placeholder="--features a,b"
+                    disabled={cargoAllFeatures()}
+                  />
+                </div>
+              </Show>
 
               <Show when={forgeTab() === "terminal" && workspaceRoot()}>
                 <div class="terminal-toolbar">
+                  <For each={terminalTabs()}>
+                    {(tt) => (
+                      <span
+                        class={`term-tab-pill ${activeTermId() === tt.id ? "active" : ""}`}
+                        onClick={() => setActiveTermId(tt.id)}
+                      >
+                        {tt.label}
+                        <Show when={terminalTabs().length > 1}>
+                          <button
+                            type="button"
+                            class="icon-btn"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              closeTerminalTab(tt.id);
+                            }}
+                          >
+                            ✕
+                          </button>
+                        </Show>
+                      </span>
+                    )}
+                  </For>
+                  <button
+                    class="imperial-btn"
+                    onClick={() => addTerminalTab("default", `Shell ${terminalTabs().length + 1}`)}
+                    title="New Default Shell Tab"
+                  >
+                    + Shell
+                  </button>
+                  <button
+                    class="imperial-btn"
+                    onClick={() => addTerminalTab("git-bash", "Bash")}
+                    title="New Bash / Git Bash Tab"
+                  >
+                    + Bash
+                  </button>
+                  <button
+                    class="imperial-btn"
+                    onClick={() => addTerminalTab("wsl", "WSL2")}
+                    title="New WSL2 Tab"
+                  >
+                    + WSL2
+                  </button>
+                  <button
+                    class={`imperial-btn ${splitTermId() ? "active-toggle" : ""}`}
+                    onClick={() => {
+                      if (splitTermId()) {
+                        setSplitTermId(null);
+                      } else {
+                        const other = terminalTabs().find((t) => t.id !== activeTermId());
+                        if (other) {
+                          setSplitTermId(other.id);
+                        } else {
+                          const id = `term-${Date.now()}`;
+                          setTerminalTabs((p) => [...p, { id, label: "Split", profile: "default", nonce: 0 }]);
+                          setSplitTermId(id);
+                        }
+                      }
+                    }}
+                  >
+                    Split
+                  </button>
                   <span class="term-spec-badge">
                     xterm-256color • {ptySize().cols}×{ptySize().rows}
                   </span>
@@ -1998,6 +2304,53 @@ export function App() {
                 </div>
               </Show>
 
+              <Show when={forgeTab() === "refs"}>
+                <div class="diag-list">
+                  <Show when={referencesList().length > 0}>
+                    <For each={referencesList()}>
+                      {(ref) => (
+                        <button
+                          type="button"
+                          class="diag-item"
+                          onClick={() => {
+                            const name = ref.path.split(/[/\\]/).pop() || ref.path;
+                            openFileInTab(ref.path, name, { line: ref.line, column: ref.column });
+                          }}
+                        >
+                          <span>
+                            <span class="gold-badge">REF</span> {ref.preview || ref.path}
+                          </span>
+                          <span class="crest-subtitle">
+                            {ref.path.split(/[/\\]/).pop()}:{ref.line}
+                          </span>
+                        </button>
+                      )}
+                    </For>
+                  </Show>
+                  <For each={Object.entries(bookmarks())}>
+                    {([bpath, lines]) => (
+                      <For each={lines}>
+                        {(ln) => (
+                          <button
+                            type="button"
+                            class="diag-item"
+                            onClick={() => {
+                              const name = bpath.split(/[/\\]/).pop() || bpath;
+                              openFileInTab(bpath, name, { line: ln });
+                            }}
+                          >
+                            <span>
+                              <span class="gold-badge">BOOKMARK</span> {bpath.split(/[/\\]/).pop() || bpath}
+                            </span>
+                            <span class="crest-subtitle">L{ln}</span>
+                          </button>
+                        )}
+                      </For>
+                    )}
+                  </For>
+                </div>
+              </Show>
+
               <Show when={forgeTab() === "terminal"}>
                 <Show
                   when={workspaceRoot()}
@@ -2007,14 +2360,22 @@ export function App() {
                     </div>
                   }
                 >
-                  <TerminalPanel
-                    cwd={workspaceRoot()}
-                    respawnNonce={ptyNonce()}
-                    clearNonce={ptyClearNonce()}
-                    tuiCapture={tuiCapture()}
-                    onSizeChange={(cols, rows) => setPtySize({ cols, rows })}
-                    onRespawnRequest={() => setPtyNonce((n) => n + 1)}
-                  />
+                  <div class={`terminal-split-grid ${splitTermId() ? "split" : ""}`}>
+                    <For each={terminalTabs().filter((t) => t.id === activeTermId() || t.id === splitTermId())}>
+                      {(tt) => (
+                        <TerminalPanel
+                          sessionId={tt.id}
+                          profile={tt.profile}
+                          cwd={workspaceRoot()}
+                          respawnNonce={ptyNonce() + tt.nonce}
+                          clearNonce={ptyClearNonce()}
+                          tuiCapture={tuiCapture()}
+                          onSizeChange={(cols, rows) => setPtySize({ cols, rows })}
+                          onRespawnRequest={() => setPtyNonce((n) => n + 1)}
+                        />
+                      )}
+                    </For>
+                  </div>
                 </Show>
               </Show>
             </div>

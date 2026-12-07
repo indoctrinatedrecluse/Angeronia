@@ -15,6 +15,14 @@ interface ReplaceReport {
   replacements_made: number;
 }
 
+interface TodoItem {
+  path: string;
+  rel_path: string;
+  line: number;
+  tag: string;
+  text: string;
+}
+
 interface SearchPanelProps {
   workspaceRoot: string;
   onJumpToMatch: (path: string, name: string, line: number, column: number) => void;
@@ -28,8 +36,26 @@ export function SearchPanel(props: SearchPanelProps) {
   const [caseSensitive, setCaseSensitive] = createSignal(false);
   const [searching, setSearching] = createSignal(false);
   const [matches, setMatches] = createSignal<SearchMatch[]>([]);
+  const [todos, setTodos] = createSignal<TodoItem[]>([]);
   const [statusMsg, setStatusMsg] = createSignal<string | null>(null);
   const [errorMsg, setErrorMsg] = createSignal<string | null>(null);
+
+  const scanTodos = async () => {
+    if (!props.workspaceRoot) return;
+    setSearching(true);
+    setErrorMsg(null);
+    try {
+      const res = await invoke<TodoItem[]>("workspace_scan_todos", {
+        root: props.workspaceRoot,
+      });
+      setTodos(res);
+      setStatusMsg(`TODO / SAFETY Radar: ${res.length} marker(s) found.`);
+    } catch (err) {
+      setErrorMsg(String(err));
+    } finally {
+      setSearching(false);
+    }
+  };
 
   const runSearch = async (e?: Event) => {
     e?.preventDefault();
@@ -120,6 +146,14 @@ export function SearchPanel(props: SearchPanelProps) {
             >
               <Replace size={12} /> Replace All
             </button>
+            <button
+              type="button"
+              class="imperial-btn"
+              disabled={!props.workspaceRoot || searching()}
+              onClick={scanTodos}
+            >
+              TODO / SAFETY Radar
+            </button>
           </div>
         </div>
       </form>
@@ -129,6 +163,36 @@ export function SearchPanel(props: SearchPanelProps) {
       </Show>
       <Show when={statusMsg()}>
         <div class="forum-banner ok">{statusMsg()}</div>
+      </Show>
+
+      <Show when={todos().length > 0}>
+        <div class="ornate-card">
+          <h3>📌 TODO / SAFETY Radar ({todos().length})</h3>
+          <div class="installed-list">
+            <For each={todos()}>
+              {(t) => (
+                <button
+                  type="button"
+                  class="diag-item"
+                  onClick={() => {
+                    const name = t.path.split(/[/\\]/).pop() || t.rel_path;
+                    props.onJumpToMatch(t.path, name, t.line, 1);
+                  }}
+                >
+                  <div>
+                    <span class="gold-badge">{t.tag}</span>{" "}
+                    <span class="crest-subtitle">
+                      {t.rel_path}:{t.line}
+                    </span>
+                    <div>
+                      <code>{t.text}</code>
+                    </div>
+                  </div>
+                </button>
+              )}
+            </For>
+          </div>
+        </div>
       </Show>
 
       <div class="installed-list">

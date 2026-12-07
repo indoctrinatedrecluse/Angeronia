@@ -53,7 +53,7 @@ pub struct LspInlayHint {
     pub kind: Option<u64>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 pub struct LspTextEdit {
     pub path: String,
     pub start_line: u32,
@@ -68,6 +68,14 @@ pub struct LspCodeAction {
     pub title: String,
     pub kind: Option<String>,
     pub edits: Vec<LspTextEdit>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LspReferenceItem {
+    pub path: String,
+    pub line: u32,
+    pub column: u32,
+    pub preview: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -135,21 +143,50 @@ impl LspManager {
     where
         F: Fn(LspEvent) + Send + Sync + 'static,
     {
+        self.start_with_command(root, "rust-analyzer", &[], on_event)
+            .await
+    }
+
+    /// Starts any stdio JSON-RPC language server (`rust-analyzer`, `zls`, `gopls`, `clangd`, `pyright-langserver`, etc.).
+    pub async fn start_with_command<F>(
+        &self,
+        root: &Path,
+        server_cmd: &str,
+        server_args: &[&str],
+        on_event: F,
+    ) -> Result<LspStatus, String>
+    where
+        F: Fn(LspEvent) + Send + Sync + 'static,
+    {
         self.stop().await;
 
-        let probe = Self::probe_availability().await;
-        if !probe.available {
-            on_event(LspEvent::Status(probe.clone()));
-            return Ok(probe);
+        if server_cmd == "rust-analyzer" {
+            let probe = Self::probe_availability().await;
+            if !probe.available {
+                on_event(LspEvent::Status(probe.clone()));
+                return Ok(probe);
+            }
         }
 
-        let mut child = Command::new("rust-analyzer")
+        let mut child = match Command::new(server_cmd)
+            .args(server_args)
             .current_dir(root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|e| format!("Failed to spawn rust-analyzer: {e}"))?;
+        {
+            Ok(c) => c,
+            Err(e) => {
+                let st = LspStatus {
+                    available: false,
+                    running: false,
+                    message: format!("{server_cmd} not available: {e}"),
+                };
+                on_event(LspEvent::Status(st.clone()));
+                return Ok(st);
+            }
+        };
 
         let stdin = child
             .stdin
@@ -593,6 +630,124 @@ impl LspManager {
         Ok(actions)
     }
 
+    /// Finds all references to the symbol at `(line, character)` (0-based).
+    pub async fn find_references(
+        &self,
+        path: &Path,
+        line: u32,
+        character: u32,
+    ) -> Result<Vec<LspReferenceItem>, String> {
+        let res = self
+            .send_request(
+                "textDocument/references",
+                json!({
+                    "textDocument": { "uri": path_to_uri(path) },
+                    "position": { "line": line, "character": character },
+                    "context": { "includeDeclaration": true }
+                }),
+            )
+            .await?;
+
+        let Some(arr) = res.get("result").and_then(|r| r.as_array()) else {
+            return Ok(Vec::new());
+        };
+
+        let mut out = Vec::new();
+        for loc in arr.iter().take(200) {
+            let Some(uri) = loc.get("uri").and_then(|u| u.as_str()) else {
+                continue;
+            };
+            let Some(range) = loc.get("range") else {
+                continue;
+            };
+            let ln = range
+                .get("start")
+                .and_then(|s| s.get("line"))
+                .and_then(|l| l.as_u64())
+                .unwrap_or(0) as u32
+                + 1;
+            let col = range
+                .get("start")
+                .and_then(|s| s.get("character"))
+                .and_then(|c| c.as_u64())
+                .unwrap_or(0) as u32
+                + 1;
+            let p = uri_to_path(uri);
+            let preview = std::fs::read_to_string(&p)
+                .ok()
+                .and_then(|txt| {
+                    txt.lines()
+                        .nth((ln.saturating_sub(1)) as usize)
+                        .map(|s| s.trim().to_string())
+                })
+                .unwrap_or_default();
+            out.push(LspReferenceItem {
+                path: p,
+                line: ln,
+                column: col,
+                preview,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Computes workspace-wide rename edits for the symbol at `(line, character)` (0-based).
+    pub async fn rename_symbol(
+        &self,
+        path: &Path,
+        line: u32,
+        character: u32,
+        new_name: &str,
+    ) -> Result<Vec<LspTextEdit>, String> {
+        let trimmed = new_name.trim();
+        if trimmed.is_empty() {
+            return Err("New symbol name cannot be empty.".to_string());
+        }
+        let res = self
+            .send_request(
+                "textDocument/rename",
+                json!({
+                    "textDocument": { "uri": path_to_uri(path) },
+                    "position": { "line": line, "character": character },
+                    "newName": trimmed
+                }),
+            )
+            .await?;
+
+        if let Some(err) = res
+            .get("error")
+            .and_then(|e| e.get("message"))
+            .and_then(|m| m.as_str())
+        {
+            return Err(err.to_string());
+        }
+
+        let Some(edit_obj) = res.get("result") else {
+            return Ok(Vec::new());
+        };
+        let mut edits = Vec::new();
+        if let Some(changes) = edit_obj.get("changes").and_then(|c| c.as_object()) {
+            for (uri, arr) in changes {
+                if let Some(arr_edits) = arr.as_array() {
+                    collect_text_edits(uri, arr_edits, &mut edits);
+                }
+            }
+        }
+        if let Some(doc_changes) = edit_obj.get("documentChanges").and_then(|d| d.as_array()) {
+            for dc in doc_changes {
+                if let (Some(uri), Some(arr_edits)) = (
+                    dc.get("textDocument")
+                        .and_then(|td| td.get("uri"))
+                        .and_then(|u| u.as_str()),
+                    dc.get("edits").and_then(|e| e.as_array()),
+                ) {
+                    collect_text_edits(uri, arr_edits, &mut edits);
+                }
+            }
+        }
+        Ok(edits)
+    }
+
     pub async fn stop(&self) {
         let mut guard = self.inner.lock().await;
         if let Some(mut active) = guard.take() {
@@ -836,6 +991,60 @@ fn collect_text_edits(uri: &str, arr_edits: &[Value], out: &mut Vec<LspTextEdit>
             new_text: new_text.to_string(),
         });
     }
+}
+
+/// Applies a batch of LSP workspace `LspTextEdit`s atomically per file in reverse position order.
+pub fn apply_workspace_edits(edits: &[LspTextEdit]) -> Result<Vec<String>, String> {
+    let mut grouped: HashMap<String, Vec<&LspTextEdit>> = HashMap::new();
+    for e in edits {
+        grouped.entry(e.path.clone()).or_default().push(e);
+    }
+
+    let mut modified_files = Vec::new();
+    for (file_path, mut file_edits) in grouped {
+        let Ok(content) = std::fs::read_to_string(&file_path) else {
+            continue;
+        };
+        let mut line_starts = vec![0usize];
+        for (idx, b) in content.bytes().enumerate() {
+            if b == b'\n' {
+                line_starts.push(idx + 1);
+            }
+        }
+        let to_byte_offset = |line1: u32, ch: u32| -> usize {
+            let l_idx = (line1.saturating_sub(1) as usize).min(line_starts.len().saturating_sub(1));
+            let base = line_starts[l_idx];
+            let line_slice = &content[base..];
+            let mut cur = base;
+            for (i, c) in line_slice.chars().enumerate() {
+                if i >= ch as usize || c == '\n' {
+                    break;
+                }
+                cur += c.len_utf8();
+            }
+            cur.min(content.len())
+        };
+
+        file_edits.sort_by(|a, b| {
+            b.start_line
+                .cmp(&a.start_line)
+                .then_with(|| b.start_character.cmp(&a.start_character))
+        });
+
+        let mut updated = content.clone();
+        for e in file_edits {
+            let from = to_byte_offset(e.start_line, e.start_character);
+            let to = to_byte_offset(e.end_line, e.end_character);
+            if from <= to && to <= updated.len() {
+                updated.replace_range(from..to, &e.new_text);
+            }
+        }
+        std::fs::write(&file_path, updated)
+            .map_err(|err| format!("Failed to write {file_path}: {err}"))?;
+        modified_files.push(file_path);
+    }
+
+    Ok(modified_files)
 }
 
 #[cfg(test)]

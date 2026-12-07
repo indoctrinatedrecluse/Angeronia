@@ -426,6 +426,13 @@ function resolveLanguageExtension(filePath: string, overrideLang?: string) {
   }
 }
 
+export interface LspReferenceItem {
+  path: string;
+  line: number;
+  column: number;
+  preview: string;
+}
+
 interface CodeEditorProps {
   filePath: string;
   value: string;
@@ -434,6 +441,7 @@ interface CodeEditorProps {
   diagnostics?: EditorDiagnostic[];
   oraclePreviews?: OracleInlinePreview[];
   breakpointLines?: number[];
+  bookmarkLines?: number[];
   coveredLines?: number[];
   uncoveredLines?: number[];
   insertTextSignal?: { seq: number; text: string };
@@ -441,6 +449,10 @@ interface CodeEditorProps {
   onChange?: (value: string) => void;
   onSave?: () => void;
   onToggleBreakpoint?: (line: number) => void;
+  onToggleBookmark?: (line: number) => void;
+  onCursorLineChange?: (line: number) => void;
+  onShowReferences?: (refs: LspReferenceItem[]) => void;
+  onWorkspaceModified?: () => void;
   onGotoLocation?: (path: string, line: number, column: number) => void;
   onCopyText?: (text: string) => void;
 }
@@ -518,6 +530,41 @@ export function CodeEditor(props: CodeEditorProps) {
   const [quickFixes, setQuickFixes] = createSignal<LspCodeAction[]>([]);
   const [quickFixCoords, setQuickFixCoords] = createSignal<{ x: number; y: number } | null>(null);
   const [quickFixStatus, setQuickFixStatus] = createSignal("");
+
+  const [renameTarget, setRenameTarget] = createSignal<{
+    x: number;
+    y: number;
+    line: number;
+    character: number;
+    initial: string;
+  } | null>(null);
+  const [renameNewName, setRenameNewName] = createSignal("");
+  const [renameStatus, setRenameStatus] = createSignal("");
+
+  const submitRename = async (e: Event) => {
+    e.preventDefault();
+    const tgt = renameTarget();
+    if (!tgt || !renameNewName().trim()) return;
+    setRenameStatus("Applying rename across workspace...");
+    try {
+      const edits = await invoke<LspTextEdit[]>("lsp_rename_symbol", {
+        path: props.filePath,
+        line: tgt.line,
+        character: tgt.character,
+        newName: renameNewName().trim(),
+      });
+      if (edits.length === 0) {
+        setRenameStatus("No rename edits returned.");
+        return;
+      }
+      await invoke<string[]>("lsp_apply_edits", { edits });
+      setRenameTarget(null);
+      setRenameStatus("");
+      props.onWorkspaceModified?.();
+    } catch (err) {
+      setRenameStatus(String(err));
+    }
+  };
 
   const applyCodeAction = (action: LspCodeAction) => {
     if (!view) return;
@@ -682,6 +729,54 @@ export function CodeEditor(props: CodeEditorProps) {
           },
         },
         {
+          key: "F2",
+          run: (editorView) => {
+            if (!props.lspActive) return false;
+            const pos = editorView.state.selection.main.head;
+            const lineObj = editorView.state.doc.lineAt(pos);
+            const word = editorView.state.wordAt(pos);
+            const initial = word
+              ? editorView.state.sliceDoc(word.from, word.to)
+              : "";
+            const coords = editorView.coordsAtPos(pos);
+            setRenameNewName(initial);
+            setRenameStatus("");
+            setRenameTarget({
+              x: coords ? coords.left : 64,
+              y: coords ? coords.bottom + 6 : 64,
+              line: lineObj.number - 1,
+              character: pos - lineObj.from,
+              initial,
+            });
+            return true;
+          },
+        },
+        {
+          key: "Shift-F12",
+          run: (editorView) => {
+            if (!props.lspActive) return false;
+            const pos = editorView.state.selection.main.head;
+            const lineObj = editorView.state.doc.lineAt(pos);
+            invoke<LspReferenceItem[]>("lsp_find_references", {
+              path: filePath,
+              line: lineObj.number - 1,
+              character: pos - lineObj.from,
+            })
+              .then((refs) => props.onShowReferences?.(refs))
+              .catch(() => {});
+            return true;
+          },
+        },
+        {
+          key: "Mod-Alt-k",
+          run: (editorView) => {
+            const pos = editorView.state.selection.main.head;
+            const lineNo = editorView.state.doc.lineAt(pos).number;
+            props.onToggleBookmark?.(lineNo);
+            return true;
+          },
+        },
+        {
           key: "F12",
           run: (editorView) => {
             if (!props.lspActive || !filePath.endsWith(".rs")) return false;
@@ -723,6 +818,11 @@ export function CodeEditor(props: CodeEditorProps) {
       EditorView.updateListener.of((update) => {
         if (update.docChanged) {
           props.onChange?.(update.state.doc.toString());
+        }
+        if (update.selectionSet || update.docChanged) {
+          const head = update.state.selection.main.head;
+          const ln = update.state.doc.lineAt(head).number;
+          props.onCursorLineChange?.(ln);
         }
       }),
     ];
@@ -916,6 +1016,44 @@ export function CodeEditor(props: CodeEditorProps) {
                 </button>
               )}
             </For>
+          </div>
+        )}
+      </Show>
+      <Show when={renameTarget()}>
+        {(tgt) => (
+          <div
+            class="quickfix-popover"
+            style={{
+              position: "fixed",
+              left: `${Math.min(tgt().x, window.innerWidth - 360)}px`,
+              top: `${Math.min(tgt().y, window.innerHeight - 180)}px`,
+            }}
+          >
+            <div class="quickfix-head">
+              <span>✏️ Rename Symbol (F2)</span>
+              <button
+                class="icon-btn"
+                onClick={() => setRenameTarget(null)}
+              >
+                ✕
+              </button>
+            </div>
+            <form onSubmit={submitRename} style={{ padding: "8px", display: "flex", gap: "6px" }}>
+              <input
+                class="imperial-input"
+                value={renameNewName()}
+                onInput={(e) => setRenameNewName(e.currentTarget.value)}
+                autofocus
+              />
+              <button type="submit" class="imperial-btn primary">
+                Rename
+              </button>
+            </form>
+            <Show when={renameStatus()}>
+              <p class="muted" style={{ margin: "0 8px 6px", "font-size": "11.5px" }}>
+                {renameStatus()}
+              </p>
+            </Show>
           </div>
         )}
       </Show>

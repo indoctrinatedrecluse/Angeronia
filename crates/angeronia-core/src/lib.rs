@@ -12,6 +12,7 @@ pub mod logging;
 pub mod lsp;
 pub mod oracle;
 pub mod pantheon;
+pub mod polyglot;
 pub mod pty;
 pub mod rust_tools;
 pub mod search;

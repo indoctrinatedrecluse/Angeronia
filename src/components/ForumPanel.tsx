@@ -203,6 +203,23 @@ export function ForumPanel(props: ForumPanelProps) {
     }
   };
 
+  const [outdatedReport, setOutdatedReport] = createSignal("");
+  const [checkingOutdated, setCheckingOutdated] = createSignal(false);
+  const runOutdatedCheck = async () => {
+    if (!props.workspaceRoot) return;
+    setCheckingOutdated(true);
+    try {
+      const rep = await invoke<string>("forum_check_outdated", {
+        root: props.workspaceRoot,
+      });
+      setOutdatedReport(rep);
+    } catch (err) {
+      setOutdatedReport(String(err));
+    } finally {
+      setCheckingOutdated(false);
+    }
+  };
+
   const handleRemove = async (name: string, dev: boolean) => {
     if (!props.workspaceRoot) return;
     setErrorMsg(null);
@@ -532,15 +549,30 @@ export function ForumPanel(props: ForumPanelProps) {
       <div class="ornate-card">
         <div class="oracle-card-head">
           <h3>📜 Installed in Cargo.toml</h3>
-          <button
-            type="button"
-            class="imperial-btn"
-            onClick={refreshInstalled}
-            disabled={!props.workspaceRoot}
-          >
-            Refresh
-          </button>
+          <div class="badge-row" style={{ margin: 0 }}>
+            <button
+              type="button"
+              class="imperial-btn"
+              onClick={runOutdatedCheck}
+              disabled={!props.workspaceRoot || checkingOutdated()}
+            >
+              {checkingOutdated() ? "Checking..." : "Check Outdated"}
+            </button>
+            <button
+              type="button"
+              class="imperial-btn"
+              onClick={refreshInstalled}
+              disabled={!props.workspaceRoot}
+            >
+              Refresh
+            </button>
+          </div>
         </div>
+        <Show when={outdatedReport()}>
+          <pre class="oracle-stdout" style={{ "margin-bottom": "8px" }}>
+            {outdatedReport()}
+          </pre>
+        </Show>
         <Show
           when={installed().length > 0}
           fallback={

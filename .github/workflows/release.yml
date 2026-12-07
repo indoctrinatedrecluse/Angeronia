@@ -60,6 +60,13 @@ jobs:
           }
           $notes | Set-Content -Path "dist-release/RELEASE_NOTES.md" -Encoding UTF8
 
+      - name: Generate SHA-256 Checksums
+        shell: pwsh
+        run: |
+          Get-FileHash dist-release/Angeronia-Setup-*.exe, dist-release/Angeronia-*-portable.zip -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash.ToLower())  $([System.IO.Path]::GetFileName($_.Path))" } |
+            Set-Content -Path "dist-release/SHA256SUMS-windows.txt" -Encoding ASCII
+
       - name: Publish Windows Release Assets
         uses: softprops/action-gh-release@v2
         with:
@@ -67,6 +74,7 @@ jobs:
           files: |
             dist-release/Angeronia-Setup-*.exe
             dist-release/Angeronia-*-portable.zip
+            dist-release/SHA256SUMS-windows.txt
 
   build-macos-release:
     runs-on: macos-latest
@@ -87,12 +95,16 @@ jobs:
           npm ci
           npx tauri build --bundles dmg,app
 
+      - name: Generate macOS SHA-256 Checksums
+        run: shasum -a 256 src-tauri/target/release/bundle/dmg/*.dmg > SHA256SUMS-macos.txt
+
       - name: Publish macOS Release Assets
         uses: softprops/action-gh-release@v2
         with:
           files: |
             src-tauri/target/release/bundle/dmg/*.dmg
             src-tauri/target/release/bundle/macos/*.tar.gz
+            SHA256SUMS-macos.txt
 
   build-linux-release:
     runs-on: ubuntu-latest
@@ -118,9 +130,13 @@ jobs:
           npm ci
           npx tauri build --bundles deb,appimage
 
+      - name: Generate Linux SHA-256 Checksums
+        run: sha256sum src-tauri/target/release/bundle/deb/*.deb src-tauri/target/release/bundle/appimage/*.AppImage > SHA256SUMS-linux.txt
+
       - name: Publish Linux Release Assets
         uses: softprops/action-gh-release@v2
         with:
           files: |
             src-tauri/target/release/bundle/deb/*.deb
             src-tauri/target/release/bundle/appimage/*.AppImage
+            SHA256SUMS-linux.txt

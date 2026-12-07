@@ -62,6 +62,14 @@ interface WslDistrosReport {
   output: string;
 }
 
+interface DockerStatusReport {
+  docker_available: boolean;
+  has_dockerfile: boolean;
+  has_compose: boolean;
+  has_devcontainer: boolean;
+  containers_output: string;
+}
+
 interface DomainStudiosPanelProps {
   workspaceRoot: string;
   activePath: string;
@@ -69,7 +77,7 @@ interface DomainStudiosPanelProps {
   onJumpToLine: (line: number) => void;
 }
 
-type DomainTab = "rustdoc" | "bitfield" | "db" | "embedded" | "remote";
+type DomainTab = "rustdoc" | "bitfield" | "db" | "embedded" | "remote" | "docker";
 
 export function DomainStudiosPanel(props: DomainStudiosPanelProps) {
   const [tab, setTab] = createSignal<DomainTab>("rustdoc");
@@ -221,6 +229,42 @@ export function DomainStudiosPanel(props: DomainStudiosPanelProps) {
     }
   };
 
+  // Docker & DevContainer Studio
+  const [dockerStat, setDockerStat] = createSignal<DockerStatusReport | null>(null);
+  const [dockerTarget, setDockerTarget] = createSignal("");
+  const [dockerOut, setDockerOut] = createSignal<ToolCommandReport | null>(null);
+
+  const refreshDocker = async () => {
+    if (!props.workspaceRoot) return;
+    setBusy(true);
+    try {
+      setDockerStat(
+        await invoke<DockerStatusReport>("domain_docker_status", {
+          root: props.workspaceRoot,
+        }),
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runDocker = async (action: string) => {
+    if (!props.workspaceRoot) return;
+    setBusy(true);
+    try {
+      setDockerOut(
+        await invoke<ToolCommandReport>("domain_docker_action", {
+          root: props.workspaceRoot,
+          action,
+          target: dockerTarget().trim() || null,
+        }),
+      );
+      await refreshDocker();
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div class="side-panel-stack">
       <div class="studio-subtabs">
@@ -258,6 +302,16 @@ export function DomainStudiosPanel(props: DomainStudiosPanelProps) {
           onClick={() => setTab("remote")}
         >
           <Terminal size={11} /> Remote
+        </button>
+        <button
+          type="button"
+          class={tab() === "docker" ? "active" : ""}
+          onClick={() => {
+            setTab("docker");
+            void refreshDocker();
+          }}
+        >
+          🐳 Docker
         </button>
       </div>
 
@@ -548,6 +602,70 @@ export function DomainStudiosPanel(props: DomainStudiosPanelProps) {
           <Show when={remoteOut()}>
             {(out) => (
               <pre class={out().success ? "oracle-stdout" : "oracle-stderr"}>
+                {out().output}
+              </pre>
+            )}
+          </Show>
+        </div>
+      </Show>
+
+      <Show when={tab() === "docker"}>
+        <div class="ornate-card">
+          <h3>🐳 Docker &amp; DevContainer Studio</h3>
+          <div class="badge-row" style={{ "margin-bottom": "8px" }}>
+            <button
+              type="button"
+              class="imperial-btn"
+              disabled={busy() || !props.workspaceRoot}
+              onClick={refreshDocker}
+            >
+              Refresh Containers
+            </button>
+            <Show when={dockerStat()}>
+              {(ds) => (
+                <>
+                  {ds().has_dockerfile && <span class="gold-badge">Dockerfile</span>}
+                  {ds().has_compose && <span class="gold-badge">Compose</span>}
+                  {ds().has_devcontainer && <span class="gold-badge">DevContainer</span>}
+                </>
+              )}
+            </Show>
+          </div>
+          <div class="forum-add-source" style={{ "margin-bottom": "8px" }}>
+            <input
+              class="imperial-input"
+              value={dockerTarget()}
+              onInput={(e) => setDockerTarget(e.currentTarget.value)}
+              placeholder="Image tag or Container ID/Name..."
+            />
+            <div class="badge-row">
+              <button type="button" class="imperial-btn primary" disabled={busy() || !props.workspaceRoot} onClick={() => runDocker("build")}>
+                Build
+              </button>
+              <button type="button" class="imperial-btn" disabled={busy() || !props.workspaceRoot} onClick={() => runDocker("compose-up")}>
+                Compose Up
+              </button>
+              <button type="button" class="imperial-btn" disabled={busy() || !props.workspaceRoot} onClick={() => runDocker("compose-down")}>
+                Compose Down
+              </button>
+              <button type="button" class="imperial-btn" disabled={busy() || !dockerTarget().trim()} onClick={() => runDocker("logs")}>
+                Logs
+              </button>
+              <button type="button" class="imperial-btn" disabled={busy() || !dockerTarget().trim()} onClick={() => runDocker("stop")}>
+                Stop
+              </button>
+            </div>
+          </div>
+          <Show when={dockerStat()}>
+            {(ds) => (
+              <pre class={ds().docker_available ? "oracle-stdout" : "oracle-stderr"}>
+                {ds().containers_output || "No running containers."}
+              </pre>
+            )}
+          </Show>
+          <Show when={dockerOut()}>
+            {(out) => (
+              <pre class={out().success ? "oracle-stdout" : "oracle-stderr"} style={{ "margin-top": "8px" }}>
                 {out().output}
               </pre>
             )}

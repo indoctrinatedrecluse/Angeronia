@@ -166,6 +166,73 @@ pub fn replace_in_workspace(
     })
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct TodoItem {
+    pub path: String,
+    pub rel_path: String,
+    pub line: u32,
+    pub tag: String,
+    pub text: String,
+}
+
+/// Scans the workspace for `TODO`, `FIXME`, `HACK`, `BUG`, and `SAFETY:` markers.
+pub fn scan_workspace_todos(root: &Path) -> Result<Vec<TodoItem>, String> {
+    let re = RegexBuilder::new(r"\b(TODO|FIXME|HACK|BUG|SAFETY)\s*:?\s*(.*)$")
+        .case_insensitive(false)
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let mut items = Vec::new();
+    let walker = WalkBuilder::new(root)
+        .hidden(true)
+        .git_ignore(true)
+        .filter_entry(|e| {
+            let name = e.file_name().to_string_lossy();
+            name != "target" && name != ".git" && name != "node_modules"
+        })
+        .build();
+
+    for entry in walker.flatten() {
+        let p = entry.path();
+        if !p.is_file() {
+            continue;
+        }
+        let Ok(meta) = fs::metadata(p) else {
+            continue;
+        };
+        if meta.len() > MAX_SEARCH_FILE_BYTES {
+            continue;
+        }
+        let Ok(content) = fs::read_to_string(p) else {
+            continue;
+        };
+        let rel = p
+            .strip_prefix(root)
+            .unwrap_or(p)
+            .to_string_lossy()
+            .replace('\\', "/");
+        for (idx, line) in content.lines().enumerate() {
+            if let Some(caps) = re.captures(line) {
+                items.push(TodoItem {
+                    path: p.to_string_lossy().to_string(),
+                    rel_path: rel.clone(),
+                    line: (idx + 1) as u32,
+                    tag: caps
+                        .get(1)
+                        .map(|m| m.as_str())
+                        .unwrap_or("TODO")
+                        .to_string(),
+                    text: line.trim().to_string(),
+                });
+                if items.len() >= MAX_SEARCH_RESULTS {
+                    return Ok(items);
+                }
+            }
+        }
+    }
+    Ok(items)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

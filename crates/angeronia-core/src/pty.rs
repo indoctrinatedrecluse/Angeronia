@@ -1,11 +1,12 @@
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-/// Holds the active interactive PTY session for The Forge terminal.
+/// Holds active interactive PTY sessions for The Forge terminal deck.
 pub struct PtyManager {
-    inner: Arc<Mutex<Option<ActivePty>>>,
+    sessions: Arc<Mutex<HashMap<String, ActivePty>>>,
 }
 
 struct ActivePty {
@@ -23,11 +24,11 @@ impl Default for PtyManager {
 impl PtyManager {
     pub fn new() -> Self {
         Self {
-            inner: Arc::new(Mutex::new(None)),
+            sessions: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
-    /// Spawns a new interactive shell PTY in `cwd`, replacing any previous session.
+    /// Spawns the default `"main"` PTY session in `cwd`.
     pub fn spawn<F, E>(
         &self,
         cwd: &Path,
@@ -40,7 +41,26 @@ impl PtyManager {
         F: Fn(Vec<u8>) + Send + 'static,
         E: Fn() + Send + 'static,
     {
-        self.kill();
+        self.spawn_session("main", cwd, None, cols, rows, on_data, on_exit)
+    }
+
+    /// Spawns a named PTY session with an optional profile (`"powershell"`, `"cmd"`, `"git-bash"`, `"wsl"`, `"bash"`, `"zsh"`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn spawn_session<F, E>(
+        &self,
+        session_id: &str,
+        cwd: &Path,
+        profile: Option<&str>,
+        cols: u16,
+        rows: u16,
+        on_data: F,
+        on_exit: E,
+    ) -> Result<(), String>
+    where
+        F: Fn(Vec<u8>) + Send + 'static,
+        E: Fn() + Send + 'static,
+    {
+        self.kill_session(session_id);
 
         let pty_system = native_pty_system();
         let pair = pty_system
@@ -52,8 +72,11 @@ impl PtyManager {
             })
             .map_err(|e| format!("Failed to open PTY: {e}"))?;
 
-        let shell = default_shell();
+        let (shell, extra_args) = resolve_shell_profile(profile);
         let mut cmd = CommandBuilder::new(shell);
+        for arg in extra_args {
+            cmd.arg(arg);
+        }
         cmd.cwd(cwd);
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
@@ -74,12 +97,15 @@ impl PtyManager {
             .map_err(|e| format!("Failed to acquire PTY writer: {e}"))?;
 
         {
-            let mut guard = self.inner.lock().map_err(|_| "PTY lock poisoned")?;
-            *guard = Some(ActivePty {
-                master: pair.master,
-                writer,
-                child,
-            });
+            let mut guard = self.sessions.lock().map_err(|_| "PTY lock poisoned")?;
+            guard.insert(
+                session_id.to_string(),
+                ActivePty {
+                    master: pair.master,
+                    writer,
+                    child,
+                },
+            );
         }
 
         std::thread::spawn(move || {
@@ -96,10 +122,13 @@ impl PtyManager {
         Ok(())
     }
 
-    /// Writes user keystrokes or commands to the active PTY.
     pub fn write(&self, data: &[u8]) -> Result<(), String> {
-        let mut guard = self.inner.lock().map_err(|_| "PTY lock poisoned")?;
-        if let Some(pty) = guard.as_mut() {
+        self.write_session("main", data)
+    }
+
+    pub fn write_session(&self, session_id: &str, data: &[u8]) -> Result<(), String> {
+        let mut guard = self.sessions.lock().map_err(|_| "PTY lock poisoned")?;
+        if let Some(pty) = guard.get_mut(session_id) {
             pty.writer
                 .write_all(data)
                 .map_err(|e| format!("PTY write failed: {e}"))?;
@@ -110,10 +139,13 @@ impl PtyManager {
         Ok(())
     }
 
-    /// Resizes the active PTY to match the xterm.js viewport.
     pub fn resize(&self, cols: u16, rows: u16) -> Result<(), String> {
-        let guard = self.inner.lock().map_err(|_| "PTY lock poisoned")?;
-        if let Some(pty) = guard.as_ref() {
+        self.resize_session("main", cols, rows)
+    }
+
+    pub fn resize_session(&self, session_id: &str, cols: u16, rows: u16) -> Result<(), String> {
+        let guard = self.sessions.lock().map_err(|_| "PTY lock poisoned")?;
+        if let Some(pty) = guard.get(session_id) {
             pty.master
                 .resize(PtySize {
                     rows: rows.max(4),
@@ -126,19 +158,57 @@ impl PtyManager {
         Ok(())
     }
 
-    /// Terminates any active PTY child process and its process tree.
-    pub fn kill(&self) {
-        if let Ok(mut guard) = self.inner.lock()
-            && let Some(mut pty) = guard.take()
+    pub fn kill_session(&self, session_id: &str) {
+        if let Ok(mut guard) = self.sessions.lock()
+            && let Some(pty) = guard.remove(session_id)
         {
-            #[cfg(windows)]
-            if let Some(pid) = pty.child.process_id() {
-                let _ = std::process::Command::new("taskkill")
-                    .args(["/PID", &pid.to_string(), "/T", "/F"])
-                    .output();
-            }
-            let _ = pty.child.kill();
+            kill_active_pty(pty);
         }
+    }
+
+    /// Terminates all active PTY child processes and their process trees.
+    pub fn kill(&self) {
+        if let Ok(mut guard) = self.sessions.lock() {
+            for (_, pty) in guard.drain() {
+                kill_active_pty(pty);
+            }
+        }
+    }
+}
+
+fn kill_active_pty(mut pty: ActivePty) {
+    #[cfg(windows)]
+    if let Some(pid) = pty.child.process_id() {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let _ = std::process::Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+    }
+    let _ = pty.child.kill();
+}
+
+fn resolve_shell_profile(profile: Option<&str>) -> (String, Vec<String>) {
+    match profile.unwrap_or("default") {
+        "cmd" if cfg!(windows) => ("cmd.exe".to_string(), vec![]),
+        "git-bash" if cfg!(windows) => {
+            let candidates = [
+                "C:\\Program Files\\Git\\bin\\bash.exe",
+                "C:\\Program Files (x86)\\Git\\bin\\bash.exe",
+            ];
+            for c in candidates {
+                if Path::new(c).exists() {
+                    return (c.to_string(), vec!["--login".to_string(), "-i".to_string()]);
+                }
+            }
+            ("bash.exe".to_string(), vec![])
+        }
+        "wsl" if cfg!(windows) => ("wsl.exe".to_string(), vec![]),
+        "powershell" if cfg!(windows) => ("powershell.exe".to_string(), vec![]),
+        "zsh" => ("zsh".to_string(), vec![]),
+        "bash" => ("bash".to_string(), vec![]),
+        _ => (default_shell(), vec![]),
     }
 }
 

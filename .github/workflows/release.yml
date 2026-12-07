@@ -96,14 +96,15 @@ jobs:
           npx tauri build --bundles dmg,app
 
       - name: Generate macOS SHA-256 Checksums
-        run: shasum -a 256 src-tauri/target/release/bundle/dmg/*.dmg > SHA256SUMS-macos.txt
+        run: |
+          find target/release/bundle -maxdepth 3 -type f \( -name "*.dmg" -o -name "*.tar.gz" \) -exec shasum -a 256 {} + > SHA256SUMS-macos.txt
 
       - name: Publish macOS Release Assets
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            src-tauri/target/release/bundle/dmg/*.dmg
-            src-tauri/target/release/bundle/macos/*.tar.gz
+            target/release/bundle/dmg/*.dmg
+            target/release/bundle/macos/*.tar.gz
             SHA256SUMS-macos.txt
 
   build-linux-release:
@@ -131,12 +132,13 @@ jobs:
           npx tauri build --bundles deb,appimage
 
       - name: Generate Linux SHA-256 Checksums
-        run: sha256sum src-tauri/target/release/bundle/deb/*.deb src-tauri/target/release/bundle/appimage/*.AppImage > SHA256SUMS-linux.txt
+        run: |
+          find target/release/bundle -maxdepth 3 -type f \( -name "*.deb" -o -name "*.AppImage" \) -exec sha256sum {} + > SHA256SUMS-linux.txt
 
       - name: Publish Linux Release Assets
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            src-tauri/target/release/bundle/deb/*.deb
-            src-tauri/target/release/bundle/appimage/*.AppImage
+            target/release/bundle/deb/*.deb
+            target/release/bundle/appimage/*.AppImage
             SHA256SUMS-linux.txt

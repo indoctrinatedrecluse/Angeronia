@@ -51,8 +51,10 @@ body,
 .imperial-shell {
   position: relative;
   display: grid;
-  grid-template-rows: 60px 1fr 28px;
+  grid-template-rows: auto 1fr auto;
   height: 100vh;
+  width: 100vw;
+  overflow: hidden;
   background:
     radial-gradient(circle at 10% 0%, rgba(126, 34, 206, 0.28), transparent 45%),
     radial-gradient(circle at 90% 100%, rgba(159, 18, 57, 0.24), transparent 45%),
@@ -110,7 +112,7 @@ body,
   }
 }
 
-.imperial-shell > *:not(.imperial-backdrop-layer) {
+.imperial-shell > *:not(.imperial-backdrop-layer):not(.palette-backdrop) {
   position: relative;
   z-index: 1;
 }
@@ -124,7 +126,10 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 18px;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 60px;
+  padding: 6px 14px;
   background: linear-gradient(90deg, rgba(17, 10, 29, 0.86) 0%, rgba(32, 18, 56, 0.84) 50%, rgba(17, 10, 29, 0.86) 100%);
   border-bottom: 1px solid var(--gold-dim);
   box-shadow: 0 4px 24px rgba(0, 0, 0, 0.65), inset 0 -1px 0 rgba(247, 216, 124, 0.12);
@@ -135,7 +140,9 @@ body,
 .crest-group {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
+  min-width: 0;
+  flex-wrap: wrap;
 }
 
 .crest-emblem {
@@ -177,7 +184,11 @@ body,
 .header-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .imperial-btn {
@@ -322,8 +333,34 @@ body,
 /* Main Workspace */
 .sanctum-body {
   display: grid;
-  grid-template-columns: 58px 235px 1fr 370px;
+  grid-template-columns: 58px var(--sidebar-w, 235px) 4px minmax(0, 1fr) 4px var(--oracle-w, 370px);
   min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.pane-resizer-v {
+  width: 4px;
+  cursor: col-resize;
+  background: rgba(229, 184, 75, 0.12);
+  transition: background 0.15s ease;
+}
+
+.pane-resizer-v:hover,
+.pane-resizer-v.dragging {
+  background: var(--gold);
+}
+
+.pane-resizer-h {
+  height: 4px;
+  cursor: row-resize;
+  background: rgba(229, 184, 75, 0.12);
+  transition: background 0.15s ease;
+}
+
+.pane-resizer-h:hover,
+.pane-resizer-h.dragging {
+  background: var(--gold);
 }
 
 /* Left Pillar Rail */
@@ -333,10 +370,12 @@ body,
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 14px 0;
-  gap: 10px;
+  padding: 10px 0;
+  gap: 8px;
   background: rgba(11, 7, 20, 0.82);
   border-right: 1px solid var(--gold-dim);
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .pillar-tab {
@@ -371,6 +410,8 @@ body,
   background: rgba(16, 11, 27, 0.68);
   border-right: 1px solid var(--gold-dim);
   min-height: 0;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .panel-heading {
@@ -500,9 +541,10 @@ body,
 /* Right Main Area: Editor + Forge Split */
 .workspace-main {
   display: grid;
-  grid-template-rows: 1fr 270px;
+  grid-template-rows: minmax(0, 1fr) 4px var(--forge-h, 270px);
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
 }
 
 .scriptorium-stage {
@@ -616,13 +658,17 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 12px;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 36px;
+  padding: 4px 12px;
   background: rgba(13, 8, 23, 0.76);
   border-bottom: 1px solid var(--gold-dim);
 }
 
 .forge-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
@@ -767,7 +813,10 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 14px;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 28px;
+  padding: 3px 14px;
   font-size: 11px;
   color: var(--parchment-muted);
   background: rgba(9, 6, 16, 0.88);
@@ -799,12 +848,16 @@ body,
   background: rgba(18, 12, 30, 0.68);
   border-left: 1px solid var(--gold-dim);
   min-height: 0;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .oracle-scroll {
   flex: 1;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 12px;
+  min-width: 0;
 }
 
 .side-panel-stack {
@@ -826,6 +879,9 @@ body,
   background: linear-gradient(180deg, rgba(26, 17, 44, 0.78), rgba(14, 10, 24, 0.84));
   border: 1px solid var(--gold-dim);
   box-shadow: inset 0 1px 0 rgba(247, 216, 124, 0.14);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .ornate-card h3 {
@@ -1165,13 +1221,14 @@ body,
 .palette-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 200;
+  z-index: 500;
   background: rgba(6, 4, 12, 0.72);
   backdrop-filter: blur(4px);
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  padding-top: 88px;
+  padding: 48px 16px 24px;
+  overflow-y: auto;
 }
 
 .palette-modal {
@@ -1279,7 +1336,9 @@ body,
 .header-group {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
+  min-width: 0;
 }
 
 .forge-pill-group {
@@ -2231,4 +2290,34 @@ body,
   height: 100%;
   background: linear-gradient(90deg, var(--purple), var(--gold));
   transition: width 0.2s ease;
+}
+
+.studio-subtabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.studio-subtabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--gold-dim);
+  background: rgba(18, 12, 30, 0.75);
+  color: var(--parchment-muted);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.studio-subtabs button.active {
+  border-color: var(--gold);
+  background: rgba(126, 34, 206, 0.35);
+  color: var(--gold-bright);
+}
+
+.win-controls {
+  flex-shrink: 0;
 }

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-07
+### Fixed
+- **Modal Backdrop Layout Collapse (`src/App.css`):** Fixed `.imperial-shell > *:not(.imperial-backdrop-layer)` overriding `.palette-backdrop` from `position: fixed` to `position: relative` inside the root CSS Grid, which collapsed the main workspace when opening **License**, **Updater**, **Help**, **API Keys**, or **Command Palette** modals.
+- **Responsive Title Bar, Header, Status Bar & Overflow Guards (`src/App.css`):** Made `.imperial-header`, `.header-actions`, `.header-group`, `.forge-bar`, `.forge-tabs`, `.studio-subtabs`, and `.imperial-statusbar` wrap cleanly downwards when resizing the window, keeping custom minimize/maximize/close controls and license badges strictly in-bounds.
+- **Bounded Draggable Pane Resizers (`src/App.tsx`, `src/App.css`):** Added smooth drag resizers for the Codex sidebar, Right Pillar column, and Forge/Terminal deck, strictly bounded to ±30% of base dimensions and viewport-safe limits, with `min-width: 0` and `overflow-wrap: anywhere` on cards/panels.
+
 ## [0.1.0] - 2026-12-07
 ### Added
 - **Sanctum & Scriptorium:** Tauri v2 Monolith + `angeronia-core` workspace architecture, SolidJS + CodeMirror 6 editor, Codex file explorer, custom Imperial Roman title bar & window controls, and `rust-analyzer` LSP integration (diagnostics, inline `@codemirror/lint` markers, hover docs, autocompletion, inlay hints, `F12` go-to-definition, and `Ctrl+.` Quick-Fixes).

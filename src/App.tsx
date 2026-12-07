@@ -375,6 +375,42 @@ export function App() {
   const [updateCheck, setUpdateCheck] = createSignal<UpdateCheckResult | null>(null);
   const [languageOverrides, setLanguageOverrides] = createSignal<Record<string, string>>({});
 
+  // Bounded Pane Resizers (±30% max of base size)
+  const [sidebarWidth, setSidebarWidth] = createSignal(235);
+  const [oracleWidth, setOracleWidth] = createSignal(370);
+  const [forgeHeight, setForgeHeight] = createSignal(270);
+
+  const startPaneDrag = (axis: "sidebar" | "oracle" | "forge", e: MouseEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const initSidebar = sidebarWidth();
+    const initOracle = oracleWidth();
+    const initForge = forgeHeight();
+
+    const onMove = (ev: MouseEvent) => {
+      if (axis === "sidebar") {
+        const maxW = Math.min(305, Math.floor(window.innerWidth * 0.3));
+        const next = Math.max(165, Math.min(maxW, initSidebar + (ev.clientX - startX)));
+        setSidebarWidth(next);
+      } else if (axis === "oracle") {
+        const maxW = Math.min(481, Math.floor(window.innerWidth * 0.35));
+        const next = Math.max(259, Math.min(maxW, initOracle - (ev.clientX - startX)));
+        setOracleWidth(next);
+      } else {
+        const maxH = Math.min(351, Math.floor(window.innerHeight * 0.35));
+        const next = Math.max(189, Math.min(maxH, initForge - (ev.clientY - startY)));
+        setForgeHeight(next);
+      }
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
   const isPaid = () => licenseState().is_paid;
   const activeLanguageOverride = () => {
     const p = activeTabPath();
@@ -1208,7 +1244,7 @@ export function App() {
 
       <HelpModals
         active={helpModal()}
-        appVersion="0.1.0"
+        appVersion="0.1.1"
         rustEdition={status().rust_edition}
         modules={status().modules}
         commands={paletteCommands()}
@@ -1480,7 +1516,14 @@ export function App() {
       </header>
 
       {/* Main 4-Column Sanctum Body */}
-      <main class="sanctum-body">
+      <main
+        class="sanctum-body"
+        style={{
+          "--sidebar-w": `${sidebarWidth()}px`,
+          "--oracle-w": `${oracleWidth()}px`,
+          "--forge-h": `${forgeHeight()}px`,
+        }}
+      >
         {/* Left Pillar Rail */}
         <nav class="pillar-rail" aria-label="Sanctum Pillars">
           <button
@@ -1667,6 +1710,12 @@ export function App() {
           </div>
         </aside>
 
+        <div
+          class="pane-resizer-v"
+          onMouseDown={(e) => startPaneDrag("sidebar", e)}
+          title="Resize Codex Sidebar (±30%)"
+        />
+
         {/* Center Scriptorium + Bottom Forge Split */}
         <div class="workspace-main">
           <section class="scriptorium-stage">
@@ -1798,6 +1847,12 @@ export function App() {
               </Show>
             </Show>
           </section>
+
+          <div
+            class="pane-resizer-h"
+            onMouseDown={(e) => startPaneDrag("forge", e)}
+            title="Resize Forge / Terminal Deck (±30%)"
+          />
 
           {/* The Forge Bottom Deck */}
           <section class="forge-deck">
@@ -1965,6 +2020,12 @@ export function App() {
             </div>
           </section>
         </div>
+
+        <div
+          class="pane-resizer-v"
+          onMouseDown={(e) => startPaneDrag("oracle", e)}
+          title="Resize Right Pillar (±30%)"
+        />
 
         {/* Right Imperial Context Column */}
         <aside class="oracle-column">

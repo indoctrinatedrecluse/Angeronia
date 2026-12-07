@@ -304,7 +304,7 @@ fn setup_html(default_dir: &str, is_update: bool) -> String {
 </head>
 <body>
   <div class="titlebar" onmousedown="if(!event.target.closest('button')) post({{cmd:'drag'}})">
-    <span class="brand">⚔️ ANGERONIA IMPERIAL SETUP — v0.1.0</span>
+    <span class="brand">⚔️ ANGERONIA IMPERIAL SETUP — v0.1.1</span>
     <div class="win-btns">
       <button class="win-btn" onclick="post({{cmd:'minimize'}})">—</button>
       <button class="win-btn" onclick="post({{cmd:'close'}})">✕</button>

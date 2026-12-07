@@ -2,6 +2,7 @@ pub mod ai_antigravity;
 pub mod ai_byok;
 pub mod ai_history;
 pub mod dap;
+pub mod domains;
 pub mod forge;
 pub mod forum;
 pub mod fs;

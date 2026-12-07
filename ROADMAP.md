@@ -88,5 +88,34 @@
 - [x] **Inline `rust-analyzer` Inlay Hints** — `textDocument/inlayHint` rendered inline inside CodeMirror 6
 - [x] **Split Editor Panes & Side-by-Side Git Diff** — dual-pane Scriptorium editing and `@codemirror/merge` `HEAD` vs working-tree diffing
 - [x] **Interactive Crate Dependency Graph** — SVG dependency visualization in The Forum powered by `cargo_metadata`
+
+---
+
+## 🔥 Phase 12 — Compiler & Systems-Level Rust (*The Crucible*)
+- [x] **Assembly, MIR & LLVM-IR Inspector** — `rustc --emit=asm,mir,llvm-ir` and `cargo-show-asm` symbol viewer
+- [x] **Interactive `rustc --explain` & Borrow-Checker Analyzer** — instant `E0xxx` explanations and ownership/lifetime diagnostic guidance
+- [x] **Binary Bloat, Unused Deps & SemVer Checks** — `cargo-bloat`, `cargo-machete` (with built-in AST fallback), and `cargo-semver-checks`
+
+---
+
+## 🧪 Phase 13 — Testing, Coverage & Quick-Fixes
+- [x] **Visual Code Coverage (`cargo-llvm-cov`)** — per-file coverage summary and live green/red CodeMirror 6 gutter markers
+- [x] **`rust-analyzer` Quick-Fixes (`Ctrl+.`)** — `textDocument/codeAction` popover applying real workspace edits
+- [x] **Snapshot (`cargo-insta`), Fuzzing (`cargo-fuzz`) & Flamegraph Profiler** — interactive runner and sandboxed SVG flamegraph viewer
+
+---
+
+## ⚙️ Phase 14 — Specialized Rust Domain Studios
+- [x] **Embedded Studio (`probe-rs`)** — probe discovery and chip flashing
+- [x] **Visual Database & Migration Studio** — local SQLite query runner and `sqlx migrate info/run/revert`
+- [x] **Live Rustdoc & Markdown Previewer** — real-time `///` and `//!` doc-comment + Markdown HTML renderer
+- [x] **Systems Bitfield & `#[repr(C)]` Layout Inspector** — hex/binary/endianness/float decoder and struct offset/padding calculator
+
+---
+
+## 📋 Phase 15 — Clipboard (*The Scribe*), Remote & Ergonomics
+- [x] **The Scribe (Clipboard History)** — OS-synced multi-entry clipboard history with pinning, search, and cursor insertion (`Ctrl+Shift+V`)
+- [x] **WSL2 & Remote SSH Sanctum Connector** — `wsl.exe` distro detection and remote Cargo execution over WSL2 or SSH
+- [x] **Theme & Keymap Studio** — live CSS palette themes, editor font sizing, and custom keybinding remapping
 - [x] **GitHub Actions Dispatch & Run Logs** — trigger `workflow_dispatch` runs and inspect run logs via `gh` CLI
 - [x] **End-to-End Integration Test Suite** — `angeronia-core` integration tests covering FS, Search, Forum, Oracle `rustc` execution, Pantheon, and Deep Rust analyzers

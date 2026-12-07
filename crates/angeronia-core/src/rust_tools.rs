@@ -1,8 +1,10 @@
 use crate::logging::truncate_bounded;
 use serde::Serialize;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::time::Duration;
 use tokio::process::Command;
+use toml_edit::DocumentMut;
 use tree_sitter::{Node, Parser};
 
 const MAX_TOOL_OUT: usize = 16_384;
@@ -205,6 +207,649 @@ async fn run_cargo_subtool(root: &Path, args: &[String], missing_hint: &str) -> 
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct BorrowExplanation {
+    pub error_code: Option<String>,
+    pub category: String,
+    pub guidance: String,
+    pub rustc_explain: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UnusedDepsReport {
+    pub available: bool,
+    pub success: bool,
+    pub method: String,
+    pub unused: Vec<String>,
+    pub used: Vec<String>,
+    pub output: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FileCoverage {
+    pub file: String,
+    pub percent: f64,
+    pub covered_lines: Vec<u32>,
+    pub uncovered_lines: Vec<u32>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CoverageReport {
+    pub available: bool,
+    pub success: bool,
+    pub total_percent: f64,
+    pub files: Vec<FileCoverage>,
+    pub output: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FlamegraphReport {
+    pub available: bool,
+    pub success: bool,
+    pub svg_path: Option<String>,
+    pub svg_content: Option<String>,
+    pub output: String,
+}
+
+/// Runs `rustc --explain E0xxx` to retrieve the official compiler explanation.
+pub async fn explain_error_code(code: &str) -> ToolCommandReport {
+    let normalized = code.trim().to_ascii_uppercase();
+    let valid = normalized.starts_with('E')
+        && normalized.len() == 5
+        && normalized[1..].chars().all(|c| c.is_ascii_digit());
+    if !valid {
+        return ToolCommandReport {
+            available: true,
+            success: false,
+            output: format!(
+                "Invalid Rust error code '{code}'. Expected format like E0382 or E0502."
+            ),
+        };
+    }
+
+    let fut = Command::new("rustc")
+        .args(["--explain", &normalized])
+        .output();
+    match tokio::time::timeout(Duration::from_secs(10), fut).await {
+        Ok(Ok(out)) => {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let combined = format!("{stdout}\n{stderr}").trim().to_string();
+            ToolCommandReport {
+                available: true,
+                success: out.status.success(),
+                output: truncate_bounded(&combined, MAX_TOOL_OUT),
+            }
+        }
+        Ok(Err(e)) => ToolCommandReport {
+            available: false,
+            success: false,
+            output: format!("Failed to invoke rustc: {e}"),
+        },
+        Err(_) => ToolCommandReport {
+            available: true,
+            success: false,
+            output: "rustc --explain timed out.".to_string(),
+        },
+    }
+}
+
+/// Analyzes a borrow-checker / lifetime diagnostic message and fetches `rustc --explain` if an error code is present.
+pub async fn analyze_borrow_diagnostic(message: &str) -> BorrowExplanation {
+    let re_code = regex::Regex::new(r"\b(E\d{4})\b").ok();
+    let error_code = re_code
+        .as_ref()
+        .and_then(|re| re.find(message))
+        .map(|m| m.as_str().to_string());
+
+    let lower = message.to_ascii_lowercase();
+    let (category, guidance) = if lower.contains("does not live long enough") {
+        (
+            "Lifetime Scope Mismatch",
+            "A reference outlives the value it borrows. Bind the owned value in an outer scope, return owned data (String/Vec) instead of a reference, or clone before moving into a closure/task.",
+        )
+    } else if lower.contains("cannot borrow") && lower.contains("as mutable") {
+        (
+            "Aliasing Violation (Mutable + Shared/Mutable)",
+            "Rust enforces exclusive &mut access. End the earlier borrow's scope before taking &mut, split struct fields into disjoint borrows, or use interior mutability (RefCell/Mutex) if dynamic borrowing is required.",
+        )
+    } else if lower.contains("moved value") || lower.contains("use of moved value") {
+        (
+            "Use After Move",
+            "Ownership was transferred before this line. Pass a reference (&T) instead of moving T, borrow .as_ref()/.as_deref(), or .clone() if ownership is required in multiple places.",
+        )
+    } else if lower.contains("cannot move out of") {
+        (
+            "Partial Move / Borrowed Move",
+            "Cannot move a field out of a borrowed reference or Drop type. Use std::mem::take, std::mem::replace, .clone(), or match by reference.",
+        )
+    } else if lower.contains("cannot be sent between threads safely")
+        || lower.contains("send")
+        || lower.contains("sync")
+    {
+        (
+            "Thread Safety (Send / Sync)",
+            "An async task or thread boundary captured a !Send or !Sync type (like Rc or RefCell). Replace Rc with Arc, RefCell with Mutex/RwLock, or drop the guard before an .await.",
+        )
+    } else {
+        (
+            "Compiler Diagnostic",
+            "Inspect the highlighted span and ownership/lifetime bounds. Use `rustc --explain` below for canonical examples.",
+        )
+    };
+
+    let rustc_explain = if let Some(ref code) = error_code {
+        explain_error_code(code).await.output
+    } else {
+        String::new()
+    };
+
+    BorrowExplanation {
+        error_code,
+        category: category.to_string(),
+        guidance: guidance.to_string(),
+        rustc_explain,
+    }
+}
+
+/// Emits Assembly, MIR, or LLVM-IR via `cargo-show-asm` (if a symbol & cargo-asm are present) or `rustc --emit=...`.
+pub async fn emit_rust_ir(
+    root: Option<&Path>,
+    source: &str,
+    symbol: Option<&str>,
+    kind: &str,
+) -> ToolCommandReport {
+    let emit_kind = match kind {
+        "asm" | "mir" | "llvm-ir" => kind,
+        _ => {
+            return ToolCommandReport {
+                available: true,
+                success: false,
+                output: format!(
+                    "Unsupported IR kind '{kind}'. Expected 'asm', 'mir', or 'llvm-ir'."
+                ),
+            };
+        }
+    };
+
+    // If workspace root and symbol are given, try cargo-show-asm first
+    if let (Some(ws_root), Some(sym)) = (root, symbol.map(str::trim).filter(|s| !s.is_empty())) {
+        let flag = match emit_kind {
+            "asm" => "--rust",
+            "mir" => "--mir",
+            "llvm-ir" => "--llvm",
+            _ => "--rust",
+        };
+        let rep = run_cargo_subtool(
+            ws_root,
+            &["asm".to_string(), flag.to_string(), sym.to_string()],
+            "",
+        )
+        .await;
+        if rep.available && rep.success {
+            return rep;
+        }
+    }
+
+    // Fallback: direct `rustc --edition 2024 --crate-type lib --emit=<kind> -O -o -`
+    let tmp_path = std::env::temp_dir().join(format!(
+        "angeronia_ir_{}_{}.rs",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    if let Err(e) = tokio::fs::write(&tmp_path, source).await {
+        return ToolCommandReport {
+            available: false,
+            success: false,
+            output: format!("Failed to write temp Rust source: {e}"),
+        };
+    }
+
+    let emit_arg = format!("--emit={emit_kind}");
+    let fut = Command::new("rustc")
+        .args([
+            "--edition",
+            "2024",
+            "--crate-type",
+            "lib",
+            "-O",
+            &emit_arg,
+            "-o",
+            "-",
+        ])
+        .arg(&tmp_path)
+        .output();
+
+    let res = tokio::time::timeout(Duration::from_secs(20), fut).await;
+    let _ = tokio::fs::remove_file(&tmp_path).await;
+
+    match res {
+        Ok(Ok(out)) => {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let combined = if stdout.trim().is_empty() {
+                stderr.trim().to_string()
+            } else if stderr.trim().is_empty() {
+                stdout.trim().to_string()
+            } else {
+                format!("{stdout}\n\n--- compiler notes ---\n{stderr}")
+                    .trim()
+                    .to_string()
+            };
+            ToolCommandReport {
+                available: true,
+                success: out.status.success(),
+                output: truncate_bounded(&combined, MAX_TOOL_OUT * 2),
+            }
+        }
+        Ok(Err(e)) => ToolCommandReport {
+            available: false,
+            success: false,
+            output: format!("Failed to invoke rustc: {e}"),
+        },
+        Err(_) => ToolCommandReport {
+            available: true,
+            success: false,
+            output: "rustc IR emission timed out after 20s.".to_string(),
+        },
+    }
+}
+
+/// Runs `cargo bloat --crates -n 20` to inspect binary size contributors.
+pub async fn run_cargo_bloat(root: &Path) -> ToolCommandReport {
+    run_cargo_subtool(
+        root,
+        &[
+            "bloat".to_string(),
+            "--release".to_string(),
+            "--crates".to_string(),
+            "-n".to_string(),
+            "20".to_string(),
+        ],
+        "cargo-bloat is not installed. Install with: cargo install cargo-bloat",
+    )
+    .await
+}
+
+/// Runs `cargo machete` if available, or falls back to a real `Cargo.toml` + `src/**/*.rs` dependency reference scan.
+pub async fn scan_unused_deps(root: &Path) -> UnusedDepsReport {
+    let machete = run_cargo_subtool(root, &["machete".to_string()], "").await;
+    if machete.available {
+        let mut unused = Vec::new();
+        for line in machete.output.lines() {
+            let trimmed = line.trim();
+            if let Some(crate_name) = trimmed
+                .strip_prefix("- ")
+                .or_else(|| trimmed.strip_prefix("* "))
+            {
+                unused.push(crate_name.trim().to_string());
+            }
+        }
+        return UnusedDepsReport {
+            available: true,
+            success: machete.success,
+            method: "cargo-machete".to_string(),
+            unused,
+            used: Vec::new(),
+            output: machete.output,
+        };
+    }
+
+    // Real AST/Cargo.toml fallback scan
+    let cargo_toml_path = root.join("Cargo.toml");
+    let raw_toml = match std::fs::read_to_string(&cargo_toml_path) {
+        Ok(s) => s,
+        Err(e) => {
+            return UnusedDepsReport {
+                available: false,
+                success: false,
+                method: "toml-scan".to_string(),
+                unused: Vec::new(),
+                used: Vec::new(),
+                output: format!("Failed to read Cargo.toml: {e}"),
+            };
+        }
+    };
+
+    let mut deps = BTreeSet::new();
+    collect_deps_from_toml(&raw_toml, &mut deps);
+    // Also check workspace member Cargo.toml files if present
+    if let Ok(doc) = raw_toml.parse::<DocumentMut>()
+        && let Some(members) = doc
+            .get("workspace")
+            .and_then(|w| w.get("members"))
+            .and_then(|m| m.as_array())
+    {
+        for m in members {
+            if let Some(rel) = m.as_str() {
+                let member_toml = root.join(rel).join("Cargo.toml");
+                if let Ok(ms) = std::fs::read_to_string(member_toml) {
+                    collect_deps_from_toml(&ms, &mut deps);
+                }
+            }
+        }
+    }
+
+    if deps.is_empty() {
+        return UnusedDepsReport {
+            available: true,
+            success: true,
+            method:
+                "toml-scan (built-in fallback; install cargo-machete for deep macro resolution)"
+                    .to_string(),
+            unused: Vec::new(),
+            used: Vec::new(),
+            output: "No [dependencies] found in Cargo.toml.".to_string(),
+        };
+    }
+
+    let mut rs_corpus = String::new();
+    for entry in ignore::WalkBuilder::new(root)
+        .hidden(true)
+        .git_ignore(true)
+        .build()
+        .flatten()
+    {
+        let p = entry.path();
+        if p.extension().and_then(|e| e.to_str()) == Some("rs")
+            && let Ok(content) = std::fs::read_to_string(p)
+        {
+            rs_corpus.push_str(&content);
+            rs_corpus.push('\n');
+        }
+    }
+
+    let mut used = Vec::new();
+    let mut unused = Vec::new();
+    for dep in deps {
+        let ident = dep.replace('-', "_");
+        let pat_use = format!("use {ident}");
+        let pat_path = format!("{ident}::");
+        let pat_extern = format!("extern crate {ident}");
+        if rs_corpus.contains(&pat_use)
+            || rs_corpus.contains(&pat_path)
+            || rs_corpus.contains(&pat_extern)
+        {
+            used.push(dep);
+        } else {
+            unused.push(dep);
+        }
+    }
+
+    let summary = if unused.is_empty() {
+        format!(
+            "All {} declared dependencies appear referenced in Rust source files (built-in scan; install `cargo install cargo-machete` for macro/feature-aware pruning).",
+            used.len()
+        )
+    } else {
+        format!(
+            "Potentially unused dependencies ({}): {}\n\nReferenced ({}): {}\n\nTip: install `cargo install cargo-machete` for proc-macro & workspace-aware checks.",
+            unused.len(),
+            unused.join(", "),
+            used.len(),
+            used.join(", ")
+        )
+    };
+
+    UnusedDepsReport {
+        available: true,
+        success: true,
+        method: "built-in-ast-scan".to_string(),
+        unused,
+        used,
+        output: summary,
+    }
+}
+
+fn collect_deps_from_toml(raw: &str, out: &mut BTreeSet<String>) {
+    if let Ok(doc) = raw.parse::<DocumentMut>() {
+        for section in ["dependencies", "dev-dependencies", "build-dependencies"] {
+            if let Some(tbl) = doc.get(section).and_then(|v| v.as_table()) {
+                for (k, _) in tbl.iter() {
+                    out.insert(k.to_string());
+                }
+            }
+        }
+    }
+}
+
+/// Runs `cargo semver-checks` to detect breaking public API changes.
+pub async fn run_cargo_semver_checks(root: &Path) -> ToolCommandReport {
+    run_cargo_subtool(
+        root,
+        &["semver-checks".to_string()],
+        "cargo-semver-checks is not installed. Install with: cargo install cargo-semver-checks",
+    )
+    .await
+}
+
+/// Runs `cargo llvm-cov --json` and parses per-file covered and uncovered line numbers.
+pub async fn run_cargo_llvm_cov(root: &Path) -> CoverageReport {
+    let fut = Command::new("cargo")
+        .args(["llvm-cov", "--json"])
+        .current_dir(root)
+        .output();
+
+    match tokio::time::timeout(Duration::from_secs(60), fut).await {
+        Ok(Ok(out)) => {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            if !out.status.success() && stderr.contains("no such command") {
+                return CoverageReport {
+                    available: false,
+                    success: false,
+                    total_percent: 0.0,
+                    files: Vec::new(),
+                    output: "cargo-llvm-cov is not installed. Install with: cargo install cargo-llvm-cov"
+                        .to_string(),
+                };
+            }
+
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&stdout) {
+                let mut files = Vec::new();
+                let mut total_percent = 0.0;
+                if let Some(data0) = val
+                    .get("data")
+                    .and_then(|d| d.as_array())
+                    .and_then(|a| a.first())
+                {
+                    if let Some(pct) = data0
+                        .get("totals")
+                        .and_then(|t| t.get("lines"))
+                        .and_then(|l| l.get("percent"))
+                        .and_then(|p| p.as_f64())
+                    {
+                        total_percent = pct;
+                    }
+                    if let Some(file_arr) = data0.get("files").and_then(|f| f.as_array()) {
+                        for f in file_arr {
+                            let filename = f
+                                .get("filename")
+                                .and_then(|s| s.as_str())
+                                .unwrap_or_default()
+                                .to_string();
+                            let pct = f
+                                .get("summary")
+                                .and_then(|s| s.get("lines"))
+                                .and_then(|l| l.get("percent"))
+                                .and_then(|p| p.as_f64())
+                                .unwrap_or(0.0);
+
+                            let mut line_hits: HashMap<u32, bool> = HashMap::new();
+                            if let Some(segments) = f.get("segments").and_then(|s| s.as_array()) {
+                                for seg in segments {
+                                    if let Some(arr) = seg.as_array()
+                                        && arr.len() >= 4
+                                        && let (Some(line), Some(count), Some(has_count)) =
+                                            (arr[0].as_u64(), arr[2].as_u64(), arr[3].as_bool())
+                                        && has_count
+                                    {
+                                        let entry = line_hits.entry(line as u32).or_insert(false);
+                                        if count > 0 {
+                                            *entry = true;
+                                        }
+                                    }
+                                }
+                            }
+                            let mut covered_lines = Vec::new();
+                            let mut uncovered_lines = Vec::new();
+                            for (ln, hit) in line_hits {
+                                if hit {
+                                    covered_lines.push(ln);
+                                } else {
+                                    uncovered_lines.push(ln);
+                                }
+                            }
+                            covered_lines.sort_unstable();
+                            uncovered_lines.sort_unstable();
+
+                            files.push(FileCoverage {
+                                file: filename,
+                                percent: pct,
+                                covered_lines,
+                                uncovered_lines,
+                            });
+                        }
+                    }
+                }
+                return CoverageReport {
+                    available: true,
+                    success: out.status.success(),
+                    total_percent,
+                    files,
+                    output: format!("Total line coverage: {total_percent:.1}%"),
+                };
+            }
+
+            CoverageReport {
+                available: true,
+                success: out.status.success(),
+                total_percent: 0.0,
+                files: Vec::new(),
+                output: truncate_bounded(format!("{stdout}\n{stderr}").trim(), MAX_TOOL_OUT),
+            }
+        }
+        Ok(Err(e)) => CoverageReport {
+            available: false,
+            success: false,
+            total_percent: 0.0,
+            files: Vec::new(),
+            output: format!("Failed to invoke cargo llvm-cov: {e}"),
+        },
+        Err(_) => CoverageReport {
+            available: true,
+            success: false,
+            total_percent: 0.0,
+            files: Vec::new(),
+            output: "cargo llvm-cov timed out after 60s.".to_string(),
+        },
+    }
+}
+
+/// Runs `cargo insta` (`insta`, `insta-accept`, `insta-reject`) or `cargo fuzz` (`fuzz`).
+pub async fn run_insta_or_fuzz(root: &Path, mode: &str, target: Option<&str>) -> ToolCommandReport {
+    match mode {
+        "insta" => {
+            run_cargo_subtool(
+                root,
+                &["insta".to_string(), "test".to_string()],
+                "cargo-insta is not installed. Install with: cargo install cargo-insta",
+            )
+            .await
+        }
+        "insta-accept" => {
+            run_cargo_subtool(
+                root,
+                &["insta".to_string(), "accept".to_string()],
+                "cargo-insta is not installed. Install with: cargo install cargo-insta",
+            )
+            .await
+        }
+        "insta-reject" => {
+            run_cargo_subtool(
+                root,
+                &["insta".to_string(), "reject".to_string()],
+                "cargo-insta is not installed. Install with: cargo install cargo-insta",
+            )
+            .await
+        }
+        "fuzz" => {
+            let t = target.map(str::trim).unwrap_or("");
+            if t.is_empty() {
+                run_cargo_subtool(
+                    root,
+                    &["fuzz".to_string(), "list".to_string()],
+                    "cargo-fuzz is not installed. Install with: cargo install cargo-fuzz",
+                )
+                .await
+            } else {
+                run_cargo_subtool(
+                    root,
+                    &[
+                        "fuzz".to_string(),
+                        "run".to_string(),
+                        t.to_string(),
+                        "--".to_string(),
+                        "-max_total_time=10".to_string(),
+                    ],
+                    "cargo-fuzz is not installed. Install with: cargo install cargo-fuzz",
+                )
+                .await
+            }
+        }
+        _ => ToolCommandReport {
+            available: true,
+            success: false,
+            output: format!("Unsupported mode '{mode}'."),
+        },
+    }
+}
+
+/// Runs `cargo flamegraph` and returns the generated SVG content for inline inspection.
+pub async fn run_flamegraph(root: &Path, bin_target: Option<&str>) -> FlamegraphReport {
+    let svg_path =
+        std::env::temp_dir().join(format!("angeronia_flamegraph_{}.svg", std::process::id()));
+    let mut args = vec![
+        "flamegraph".to_string(),
+        "--output".to_string(),
+        svg_path.to_string_lossy().to_string(),
+    ];
+    if let Some(bin) = bin_target.map(str::trim).filter(|s| !s.is_empty()) {
+        args.push("--bin".to_string());
+        args.push(bin.to_string());
+    }
+
+    let rep = run_cargo_subtool(
+        root,
+        &args,
+        "cargo-flamegraph is not installed. Install with: cargo install flamegraph",
+    )
+    .await;
+
+    let svg_content = if rep.success && svg_path.exists() {
+        std::fs::read_to_string(&svg_path)
+            .ok()
+            .map(|s| truncate_bounded(&s, 256_000))
+    } else {
+        None
+    };
+
+    FlamegraphReport {
+        available: rep.available,
+        success: rep.success,
+        svg_path: if svg_content.is_some() {
+            Some(svg_path.to_string_lossy().to_string())
+        } else {
+            None
+        },
+        svg_content,
+        output: rep.output,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,5 +868,30 @@ fn main() {
         let rep = analyze_rust_structure(src).unwrap();
         assert_eq!(rep.traits_and_impls.len(), 2);
         assert_eq!(rep.unsafe_items.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn rustc_explain_validates_and_runs() {
+        let bad = explain_error_code("invalid").await;
+        assert!(!bad.success);
+
+        let good = explain_error_code("E0382").await;
+        assert!(good.available);
+        assert!(good.success);
+        assert!(good.output.contains("borrowed") || good.output.contains("moved"));
+    }
+
+    #[tokio::test]
+    async fn emits_mir_from_source() {
+        let rep = emit_rust_ir(
+            None,
+            "pub fn add(a: i32, b: i32) -> i32 { a + b }",
+            None,
+            "mir",
+        )
+        .await;
+        assert!(rep.available);
+        assert!(rep.success);
+        assert!(rep.output.contains("fn add"));
     }
 }

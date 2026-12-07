@@ -56,6 +56,7 @@ use angeronia_core::studio::{
 };
 use angeronia_core::{SanctumStatus, get_sanctum_status};
 use std::collections::HashMap;
+use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::ipc::Channel;
@@ -821,6 +822,162 @@ async fn agy_acp_send(
     Ok(())
 }
 
+#[tauri::command]
+async fn lsp_code_actions(
+    state: State<'_, AppState>,
+    path: String,
+    start_line: u32,
+    start_character: u32,
+    end_line: u32,
+    end_character: u32,
+) -> Result<Vec<angeronia_core::lsp::LspCodeAction>, String> {
+    state
+        .lsp
+        .code_actions(
+            Path::new(&path),
+            start_line,
+            start_character,
+            end_line,
+            end_character,
+        )
+        .await
+}
+
+#[tauri::command]
+async fn rust_explain_error(code: String) -> angeronia_core::rust_tools::ToolCommandReport {
+    angeronia_core::rust_tools::explain_error_code(&code).await
+}
+
+#[tauri::command]
+async fn rust_analyze_borrow(message: String) -> angeronia_core::rust_tools::BorrowExplanation {
+    angeronia_core::rust_tools::analyze_borrow_diagnostic(&message).await
+}
+
+#[tauri::command]
+async fn rust_emit_ir(
+    root: Option<String>,
+    source: String,
+    symbol: Option<String>,
+    kind: String,
+) -> angeronia_core::rust_tools::ToolCommandReport {
+    let root_pb = root.filter(|s| !s.is_empty()).map(PathBuf::from);
+    angeronia_core::rust_tools::emit_rust_ir(root_pb.as_deref(), &source, symbol.as_deref(), &kind)
+        .await
+}
+
+#[tauri::command]
+async fn rust_cargo_bloat(root: String) -> angeronia_core::rust_tools::ToolCommandReport {
+    angeronia_core::rust_tools::run_cargo_bloat(Path::new(&root)).await
+}
+
+#[tauri::command]
+async fn rust_scan_unused_deps(root: String) -> angeronia_core::rust_tools::UnusedDepsReport {
+    angeronia_core::rust_tools::scan_unused_deps(Path::new(&root)).await
+}
+
+#[tauri::command]
+async fn rust_cargo_semver_checks(root: String) -> angeronia_core::rust_tools::ToolCommandReport {
+    angeronia_core::rust_tools::run_cargo_semver_checks(Path::new(&root)).await
+}
+
+#[tauri::command]
+async fn rust_cargo_llvm_cov(root: String) -> angeronia_core::rust_tools::CoverageReport {
+    angeronia_core::rust_tools::run_cargo_llvm_cov(Path::new(&root)).await
+}
+
+#[tauri::command]
+async fn rust_insta_or_fuzz(
+    root: String,
+    mode: String,
+    target: Option<String>,
+) -> angeronia_core::rust_tools::ToolCommandReport {
+    angeronia_core::rust_tools::run_insta_or_fuzz(Path::new(&root), &mode, target.as_deref()).await
+}
+
+#[tauri::command]
+async fn rust_flamegraph(
+    root: String,
+    bin_target: Option<String>,
+) -> angeronia_core::rust_tools::FlamegraphReport {
+    angeronia_core::rust_tools::run_flamegraph(Path::new(&root), bin_target.as_deref()).await
+}
+
+#[tauri::command]
+async fn domain_probe_list() -> angeronia_core::rust_tools::ToolCommandReport {
+    angeronia_core::domains::probe_list_probes().await
+}
+
+#[tauri::command]
+async fn domain_probe_flash(
+    root: String,
+    chip: String,
+) -> angeronia_core::rust_tools::ToolCommandReport {
+    angeronia_core::domains::probe_flash(Path::new(&root), &chip).await
+}
+
+#[tauri::command]
+async fn domain_sqlx_migrate(
+    root: String,
+    action: String,
+) -> angeronia_core::rust_tools::ToolCommandReport {
+    angeronia_core::domains::db_sqlx_migrate(Path::new(&root), &action).await
+}
+
+#[tauri::command]
+async fn domain_sqlite_query(
+    db_path: String,
+    sql: String,
+) -> angeronia_core::domains::DbQueryReport {
+    angeronia_core::domains::db_query_sqlite(Path::new(&db_path), &sql).await
+}
+
+#[tauri::command]
+fn domain_render_rustdoc(
+    source: String,
+    is_markdown: bool,
+) -> angeronia_core::domains::RustdocPreviewReport {
+    angeronia_core::domains::render_rustdoc_preview(&source, is_markdown)
+}
+
+#[tauri::command]
+fn domain_decode_bits(
+    input: String,
+) -> Result<angeronia_core::domains::BitfieldDecodeReport, String> {
+    angeronia_core::domains::decode_number_bits(&input)
+}
+
+#[tauri::command]
+fn domain_repr_c_layout(
+    source: String,
+) -> Result<Vec<angeronia_core::domains::StructLayoutReport>, String> {
+    angeronia_core::domains::calculate_repr_c_layout(&source)
+}
+
+#[tauri::command]
+async fn domain_clipboard_read() -> Result<String, String> {
+    angeronia_core::domains::clipboard_read_os().await
+}
+
+#[tauri::command]
+async fn domain_clipboard_write(text: String) -> Result<(), String> {
+    angeronia_core::domains::clipboard_write_os(&text).await
+}
+
+#[tauri::command]
+async fn domain_wsl_distros() -> angeronia_core::domains::WslDistrosReport {
+    angeronia_core::domains::list_wsl_distros().await
+}
+
+#[tauri::command]
+async fn domain_remote_cargo(
+    mode: String,
+    target: String,
+    remote_path: String,
+    cargo_args: String,
+) -> angeronia_core::rust_tools::ToolCommandReport {
+    angeronia_core::domains::run_remote_cargo(&mode, &target, &remote_path, &cargo_args).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     install_panic_hook();
@@ -930,7 +1087,28 @@ pub fn run() {
             agy_set_manual_exe,
             agy_install_cli,
             agy_launch_login,
-            agy_acp_send
+            agy_acp_send,
+            lsp_code_actions,
+            rust_explain_error,
+            rust_analyze_borrow,
+            rust_emit_ir,
+            rust_cargo_bloat,
+            rust_scan_unused_deps,
+            rust_cargo_semver_checks,
+            rust_cargo_llvm_cov,
+            rust_insta_or_fuzz,
+            rust_flamegraph,
+            domain_probe_list,
+            domain_probe_flash,
+            domain_sqlx_migrate,
+            domain_sqlite_query,
+            domain_render_rustdoc,
+            domain_decode_bits,
+            domain_repr_c_layout,
+            domain_clipboard_read,
+            domain_clipboard_write,
+            domain_wsl_distros,
+            domain_remote_cargo
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

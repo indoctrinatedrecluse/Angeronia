@@ -44,6 +44,8 @@ import {
   Columns2,
   Bot,
   Orbit,
+  Clipboard,
+  Palette,
 } from "lucide-solid";
 import angeroniaIcon from "./assets/angeronia-icon.png";
 import {
@@ -77,6 +79,15 @@ import { DiffView } from "./components/DiffView";
 import { ApiKeysModal, ProviderConfigView } from "./components/ApiKeysModal";
 import { ByokChatPanel } from "./components/ByokChatPanel";
 import { AntigravityPanel } from "./components/AntigravityPanel";
+import { DomainStudiosPanel } from "./components/DomainStudiosPanel";
+import {
+  applyThemeSettings,
+  ClipboardAndThemePanel,
+  ClipboardEntry,
+  DEFAULT_KEYMAP,
+  KeymapBindings,
+  ThemeSettings,
+} from "./components/ClipboardAndThemePanel";
 import "./App.css";
 
 interface SanctumStatus {
@@ -165,6 +176,9 @@ type RightPillar =
   | "tribunal"
   | "rusttools"
   | "studio"
+  | "domains"
+  | "clipboard"
+  | "themes"
   | "aichat"
   | "antigravity"
   | "logs";
@@ -234,6 +248,89 @@ export function App() {
 
   // Breakpoints shared between CodeEditor & DebugPanel
   const [breakpoints, setBreakpoints] = createSignal<BreakpointSpec[]>([]);
+
+  // Coverage gutter map (normalized lowercase forward-slash path -> covered/uncovered lines)
+  const [coverageMap, setCoverageMap] = createSignal<
+    Record<string, { covered: number[]; uncovered: number[] }>
+  >({});
+
+  // Scribe Clipboard History & Theme/Keymap Studio
+  const [clipboardEntries, setClipboardEntries] = createSignal<ClipboardEntry[]>(
+    (() => {
+      try {
+        return JSON.parse(localStorage.getItem("angeronia.clipboard.v1") || "[]");
+      } catch {
+        return [];
+      }
+    })(),
+  );
+  const [insertTextSignal, setInsertTextSignal] = createSignal<{
+    seq: number;
+    text: string;
+  }>();
+  const [themeSettings, setThemeSettings] = createSignal<ThemeSettings>(
+    (() => {
+      try {
+        return {
+          preset: "imperial-gold",
+          editorFontSize: 14,
+          ...JSON.parse(localStorage.getItem("angeronia.theme.v1") || "{}"),
+        };
+      } catch {
+        return { preset: "imperial-gold", editorFontSize: 14 };
+      }
+    })(),
+  );
+  const [keymapBindings, setKeymapBindings] = createSignal<KeymapBindings>(
+    (() => {
+      try {
+        return {
+          ...DEFAULT_KEYMAP,
+          ...JSON.parse(localStorage.getItem("angeronia.keymap.v1") || "{}"),
+        };
+      } catch {
+        return DEFAULT_KEYMAP;
+      }
+    })(),
+  );
+
+  createEffect(() => {
+    localStorage.setItem(
+      "angeronia.clipboard.v1",
+      JSON.stringify(clipboardEntries()),
+    );
+  });
+  createEffect(() => {
+    const t = themeSettings();
+    localStorage.setItem("angeronia.theme.v1", JSON.stringify(t));
+    applyThemeSettings(t);
+  });
+  createEffect(() => {
+    localStorage.setItem("angeronia.keymap.v1", JSON.stringify(keymapBindings()));
+  });
+
+  const recordClipboardEntry = (text: string) => {
+    if (!text.trim()) return;
+    setClipboardEntries((prev) => {
+      if (prev[0]?.text === text) return prev;
+      const filtered = prev.filter((e) => e.text !== text || e.pinned);
+      return [
+        {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          text,
+          pinned: false,
+          timestamp: new Date().toLocaleTimeString(),
+        },
+        ...filtered,
+      ].slice(0, 60);
+    });
+  };
+
+  const activeCoverage = () => {
+    const p = activeTabPath()?.replace(/\\/g, "/").toLowerCase();
+    if (!p) return { covered: [], uncovered: [] };
+    return coverageMap()[p] ?? { covered: [], uncovered: [] };
+  };
 
   // Command Palette / Quick Open
   const [paletteOpen, setPaletteOpen] = createSignal(false);
@@ -329,6 +426,12 @@ export function App() {
       } else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "f") {
         e.preventDefault();
         setRightPillar("search");
+      } else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "v") {
+        e.preventDefault();
+        setRightPillar("clipboard");
+      } else if (e.ctrlKey && !e.shiftKey && e.key === "`") {
+        e.preventDefault();
+        setForgeTab("terminal");
       }
     };
     const onVisibility = () => {
@@ -882,8 +985,11 @@ export function App() {
     { id: "pantheon", category: "View / Pillars", label: "The Pantheon (Extensions)", run: () => setRightPillar("pantheon") },
     { id: "annals", category: "View / Pillars", label: "The Annals (Visual Git & Actions)", run: () => setRightPillar("annals") },
     { id: "tribunal", category: "View / Pillars", label: "The Tribunal (DAP Debugger)", run: () => setRightPillar("tribunal") },
-    { id: "rusttools", category: "View / Pillars", label: "Deep Rust Tooling", run: () => setRightPillar("rusttools") },
+    { id: "rusttools", category: "View / Pillars", label: "Deep Rust Tooling & Crucible (ASM/MIR/LLVM-IR, Cov, Bloat)", run: () => setRightPillar("rusttools") },
     { id: "studio", category: "View / Pillars", label: "IDE Studio Tools (Courier, Alchemist, Tablet)", run: () => setRightPillar("studio") },
+    { id: "domains", category: "View / Pillars", label: "Domain Studios (Rustdoc, Bitfield, DB, Probe-RS, WSL2/SSH)", run: () => setRightPillar("domains") },
+    { id: "clipboard", category: "Edit", label: "The Scribe (Clipboard History)", shortcut: "Ctrl+Shift+V", run: () => setRightPillar("clipboard") },
+    { id: "themes", category: "View / Pillars", label: "Theme & Keymap Studio", run: () => setRightPillar("themes") },
     { id: "aichat", category: "AI", label: "BYOK AI Chat", run: () => setRightPillar("aichat") },
     { id: "antigravity", category: "AI", label: "Antigravity (agy acp)", run: () => setRightPillar("antigravity") },
     { id: "api-keys", category: "AI", label: "Manage API Keys & Endpoints", run: () => setApiKeysOpen(true) },
@@ -951,8 +1057,11 @@ export function App() {
         { label: "The Pantheon (Extensions)", run: () => setRightPillar("pantheon") },
         { label: "The Annals (Git & Actions)", run: () => setRightPillar("annals") },
         { label: "The Tribunal (Debugger)", run: () => setRightPillar("tribunal") },
-        { label: "Deep Rust Tooling", run: () => setRightPillar("rusttools") },
+        { label: "Deep Rust Tooling & Crucible", run: () => setRightPillar("rusttools") },
         { label: "IDE Studio Extensions", run: () => setRightPillar("studio") },
+        { label: "Domain Studios (Docs, Bits, DB, Probe, Remote)", run: () => setRightPillar("domains") },
+        { label: "The Scribe (Clipboard History)", shortcut: "Ctrl+Shift+V", run: () => setRightPillar("clipboard") },
+        { label: "Theme & Keymap Studio", run: () => setRightPillar("themes") },
         { label: "", divider: true },
         { label: "Toggle Still / Cinematic Backdrop", run: () => { setCinematicBg((v) => !v); persistSession(); } },
       ],
@@ -1334,6 +1443,27 @@ export function App() {
             <Wrench size={19} />
           </button>
           <button
+            class={`pillar-tab ${rightPillar() === "domains" ? "active" : ""}`}
+            onClick={() => setRightPillar("domains")}
+            data-tip="Domain Studios — Rustdoc Preview, Bitfield/repr(C), SQLx/SQLite, Probe-RS, WSL2/SSH"
+          >
+            <Cpu size={19} />
+          </button>
+          <button
+            class={`pillar-tab ${rightPillar() === "clipboard" ? "active" : ""}`}
+            onClick={() => setRightPillar("clipboard")}
+            data-tip="The Scribe — Multi-entry Clipboard History (Ctrl+Shift+V)"
+          >
+            <Clipboard size={19} />
+          </button>
+          <button
+            class={`pillar-tab ${rightPillar() === "themes" ? "active" : ""}`}
+            onClick={() => setRightPillar("themes")}
+            data-tip="Theme & Keymap Studio — Palettes, Font Size & Custom Shortcuts"
+          >
+            <Palette size={19} />
+          </button>
+          <button
             class={`pillar-tab ${rightPillar() === "aichat" ? "active" : ""}`}
             onClick={() => setRightPillar("aichat")}
             data-tip="BYOK AI Chat — Multi-provider streaming, reasoning, @files & history"
@@ -1524,10 +1654,14 @@ export function App() {
                       diagnostics={activeFileDiagnostics()}
                       oraclePreviews={activeOraclePreviews()}
                       breakpointLines={activeBreakpointLines()}
+                      coveredLines={activeCoverage().covered}
+                      uncoveredLines={activeCoverage().uncovered}
+                      insertTextSignal={insertTextSignal()}
                       jumpTo={jumpTarget()}
                       onChange={updateActiveContent}
                       onSave={saveActiveTab}
                       onToggleBreakpoint={(ln) => toggleBreakpoint(tab().path, ln)}
+                      onCopyText={recordClipboardEntry}
                       onGotoLocation={(path, line, column) => {
                         const parts = path.split(/[/\\]/);
                         openFileInTab(path, parts[parts.length - 1] || path, {
@@ -1750,14 +1884,20 @@ export function App() {
                         : rightPillar() === "tribunal"
                           ? "🐞 The Tribunal — Debugger"
                           : rightPillar() === "rusttools"
-                            ? "🔬 Deep Rust Tooling"
+                            ? "🔬 Deep Rust & Crucible"
                             : rightPillar() === "studio"
                               ? "🛠️ IDE Studio Extensions"
-                              : rightPillar() === "aichat"
-                                ? "🤖 BYOK AI Chat"
-                                : rightPillar() === "antigravity"
-                                  ? "🛸 Antigravity (agy acp)"
-                                  : "🛡️ Sanctum Logs"}
+                              : rightPillar() === "domains"
+                                ? "⚙️ Domain Studios"
+                                : rightPillar() === "clipboard"
+                                  ? "📋 The Scribe — Clipboard"
+                                  : rightPillar() === "themes"
+                                    ? "🎨 Theme & Keymap Studio"
+                                    : rightPillar() === "aichat"
+                                      ? "🤖 BYOK AI Chat"
+                                      : rightPillar() === "antigravity"
+                                        ? "🛸 Antigravity (agy acp)"
+                                        : "🛡️ Sanctum Logs"}
             </span>
           </div>
 
@@ -1836,11 +1976,39 @@ export function App() {
                 activeCode={activeTab()?.content ?? ""}
                 isRustFile={Boolean(activeTab()?.path.endsWith(".rs"))}
                 onJumpToLine={(ln) => jumpInActiveFile(ln)}
+                onCoverageMapChange={(map) => setCoverageMap(map)}
               />
             </Show>
 
             <Show when={rightPillar() === "studio"}>
               <StudioToolsPanel />
+            </Show>
+
+            <Show when={rightPillar() === "domains"}>
+              <DomainStudiosPanel
+                workspaceRoot={workspaceRoot()}
+                activePath={activeTab()?.path ?? ""}
+                activeCode={activeTab()?.content ?? ""}
+                onJumpToLine={(ln) => jumpInActiveFile(ln)}
+              />
+            </Show>
+
+            <Show when={rightPillar() === "clipboard" || rightPillar() === "themes"}>
+              <ClipboardAndThemePanel
+                mode={rightPillar() === "clipboard" ? "clipboard" : "themes"}
+                entries={clipboardEntries()}
+                onEntriesChange={(next) => setClipboardEntries(next)}
+                onInsertIntoEditor={(text) =>
+                  setInsertTextSignal((prev) => ({
+                    seq: (prev?.seq ?? 0) + 1,
+                    text,
+                  }))
+                }
+                theme={themeSettings()}
+                onThemeChange={(next) => setThemeSettings(next)}
+                keymap={keymapBindings()}
+                onKeymapChange={(next) => setKeymapBindings(next)}
+              />
             </Show>
 
             <Show when={rightPillar() === "aichat"}>

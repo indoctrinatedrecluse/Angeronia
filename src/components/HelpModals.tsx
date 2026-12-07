@@ -71,8 +71,8 @@ export function HelpModals(props: HelpModalsProps) {
       title: "🧩 The Pantheon (Extensions, Conflicts & Toolchains)",
       summary: "Modular Rust ecosystem extensions with conflict resolution and tool scanning.",
       details: [
-        "Includes 11 Rust extensions (Tauri, Leptos, Dioxus, Axum, SQLx, Bevy, Ratatui, Serde, Clap, Tokio, WASM) plus 3 IDE Studio extensions.",
-        "Scans PATH, rustup targets, and Cargo.toml; surfaces missing dependencies with specific or generic download links.",
+        "Includes 14 Rust & Crucible extensions (Tauri, Leptos, Dioxus, Axum, SQLx, Bevy, Ratatui, Serde, Clap, Tokio, WASM, Crucible IR, Deep Rust Quality, Probe-RS) plus 8 IDE Studio extensions (Courier, Alchemist, Tablet, Rustdoc Preview, Bitfield/repr(C), Scribe Clipboard, WSL2/SSH Remote, Theme & Keymap Studio).",
+        "Scans PATH, rustup targets, and Cargo.toml; surfaces missing dependencies with specific or generic download links and resolves overlapping keybindings, snippet hooks, and crate constraints.",
       ],
     },
     {
@@ -86,11 +86,33 @@ export function HelpModals(props: HelpModalsProps) {
     },
     {
       id: "tribunal",
-      title: "🐞 The Tribunal & Deep Rust Tooling",
-      summary: "DAP debugger (lldb-dap / CodeLLDB), gutter breakpoints, and AST/Cargo analyzers.",
+      title: "🐞 The Tribunal, Deep Rust & The Crucible",
+      summary: "DAP debugger, ASM/MIR/LLVM-IR emitter, rustc --explain, coverage gutters, bloat, and flamegraphs.",
       details: [
         "Click the editor gutter to toggle breakpoints, launch debugging, inspect call stacks, and watch variables.",
-        "Use Deep Rust Tooling for traits/impls/unsafe auditing, cargo expand, cargo audit, and cargo bench.",
+        "The Crucible emits Assembly, MIR, and LLVM-IR (rustc / cargo-show-asm), runs rustc --explain E0xxx, and analyzes borrow-checker spans.",
+        "Run cargo bloat, unused dependency scanning (cargo-machete or built-in AST scan), cargo semver-checks, cargo-llvm-cov (syncing green/red gutter markers in CodeMirror), cargo-insta, cargo-fuzz, and cargo-flamegraph SVG previews.",
+        "Press Ctrl+. inside a Rust file to trigger rust-analyzer Quick-Fixes and apply code action edits.",
+      ],
+    },
+    {
+      id: "domains",
+      title: "⚙️ Domain Studios (Docs, Bitfield, SQLx/SQLite, Probe-RS, WSL2/SSH)",
+      summary: "Specialized Rust domain studios for systems, embedded, database, and remote workflows.",
+      details: [
+        "Live Rustdoc & Markdown Previewer renders /// doc-comments, //! crate docs, and .md files in real time.",
+        "Systems Bitfield & #[repr(C)] Layout Inspector decodes hex/binary/endianness/floats and computes struct offsets & padding via tree-sitter-rust.",
+        "SQLite & SQLx Studio executes local SQLite queries and runs sqlx migrate info/run/revert.",
+        "Embedded Studio (probe-rs) lists debug probes and flashes firmware; WSL2 & Remote SSH Sanctum detects WSL distros and runs remote Cargo commands.",
+      ],
+    },
+    {
+      id: "scribe-themes",
+      title: "📋 The Scribe (Clipboard) & Theme / Keymap Studio",
+      summary: "OS-synced multi-entry clipboard history, live CSS palettes, and custom keybindings.",
+      details: [
+        "The Scribe captures editor copies and syncs with the OS clipboard, supporting pinning, search, and one-click insertion at the cursor (Ctrl+Shift+V).",
+        "Theme & Keymap Studio switches live CSS themes (Imperial Gold, Solstice Obsidian, Vulcan Crimson, Aurelian Emerald), editor font size, and custom keybindings.",
       ],
     },
     {
@@ -119,6 +141,9 @@ export function HelpModals(props: HelpModalsProps) {
       { keys: "Ctrl+Shift+F", label: "Global Search & Replace", cat: "Search" },
       { keys: "Ctrl+S", label: "Save Active File (and trigger Oracle Auto-Run)", cat: "Editor" },
       { keys: "F12", label: "Go to Definition (rust-analyzer)", cat: "Editor / LSP" },
+      { keys: "Ctrl+.", label: "Rust-Analyzer Quick-Fixes & Code Actions", cat: "Editor / LSP" },
+      { keys: "Ctrl+Shift+V", label: "Open The Scribe (Clipboard History)", cat: "Edit" },
+      { keys: "Ctrl+`", label: "Focus Interactive Terminal", cat: "Forge" },
       { keys: "Ctrl+Shift+C / V", label: "Terminal Copy / Paste (in TUI Capture Mode)", cat: "Terminal" },
     ];
     for (const cmd of props.commands) {

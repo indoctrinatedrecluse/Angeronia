@@ -54,6 +54,23 @@ pub struct LspInlayHint {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct LspTextEdit {
+    pub path: String,
+    pub start_line: u32,
+    pub start_character: u32,
+    pub end_line: u32,
+    pub end_character: u32,
+    pub new_text: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LspCodeAction {
+    pub title: String,
+    pub kind: Option<String>,
+    pub edits: Vec<LspTextEdit>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LspEvent {
     Status(LspStatus),
@@ -495,6 +512,87 @@ impl LspManager {
             .collect())
     }
 
+    pub async fn code_actions(
+        &self,
+        path: &Path,
+        start_line: u32,
+        start_character: u32,
+        end_line: u32,
+        end_character: u32,
+    ) -> Result<Vec<LspCodeAction>, String> {
+        let res = self
+            .send_request(
+                "textDocument/codeAction",
+                json!({
+                    "textDocument": { "uri": path_to_uri(path) },
+                    "range": {
+                        "start": {
+                            "line": start_line.saturating_sub(1),
+                            "character": start_character
+                        },
+                        "end": {
+                            "line": end_line.saturating_sub(1),
+                            "character": end_character
+                        }
+                    },
+                    "context": {
+                        "diagnostics": []
+                    }
+                }),
+            )
+            .await?;
+
+        let Some(arr) = res.get("result").and_then(|r| r.as_array()) else {
+            return Ok(Vec::new());
+        };
+
+        let mut actions = Vec::new();
+        for item in arr.iter().take(25) {
+            let Some(title) = item.get("title").and_then(|t| t.as_str()) else {
+                continue;
+            };
+            let kind = item
+                .get("kind")
+                .and_then(|k| k.as_str())
+                .map(str::to_string);
+            let mut edits = Vec::new();
+
+            if let Some(edit_obj) = item.get("edit") {
+                if let Some(changes) = edit_obj.get("changes").and_then(|c| c.as_object()) {
+                    for (uri, text_edits) in changes {
+                        if let Some(arr_edits) = text_edits.as_array() {
+                            collect_text_edits(uri, arr_edits, &mut edits);
+                        }
+                    }
+                }
+                if let Some(doc_changes) =
+                    edit_obj.get("documentChanges").and_then(|d| d.as_array())
+                {
+                    for dc in doc_changes {
+                        if let (Some(uri), Some(arr_edits)) = (
+                            dc.get("textDocument")
+                                .and_then(|td| td.get("uri"))
+                                .and_then(|u| u.as_str()),
+                            dc.get("edits").and_then(|e| e.as_array()),
+                        ) {
+                            collect_text_edits(uri, arr_edits, &mut edits);
+                        }
+                    }
+                }
+            }
+
+            if !edits.is_empty() {
+                actions.push(LspCodeAction {
+                    title: title.to_string(),
+                    kind,
+                    edits,
+                });
+            }
+        }
+
+        Ok(actions)
+    }
+
     pub async fn stop(&self) {
         let mut guard = self.inner.lock().await;
         if let Some(mut active) = guard.take() {
@@ -697,6 +795,46 @@ fn hex_val(b: u8) -> Option<u8> {
         b'a'..=b'f' => Some(b - b'a' + 10),
         b'A'..=b'F' => Some(b - b'A' + 10),
         _ => None,
+    }
+}
+
+fn collect_text_edits(uri: &str, arr_edits: &[Value], out: &mut Vec<LspTextEdit>) {
+    let path = uri_to_path(uri);
+    for te in arr_edits {
+        let Some(range) = te.get("range") else {
+            continue;
+        };
+        let Some(new_text) = te.get("newText").and_then(|t| t.as_str()) else {
+            continue;
+        };
+        let start = range.get("start");
+        let end = range.get("end");
+        let start_line = start
+            .and_then(|s| s.get("line"))
+            .and_then(|l| l.as_u64())
+            .unwrap_or(0) as u32
+            + 1;
+        let start_character = start
+            .and_then(|s| s.get("character"))
+            .and_then(|c| c.as_u64())
+            .unwrap_or(0) as u32;
+        let end_line = end
+            .and_then(|e| e.get("line"))
+            .and_then(|l| l.as_u64())
+            .unwrap_or(0) as u32
+            + 1;
+        let end_character = end
+            .and_then(|e| e.get("character"))
+            .and_then(|c| c.as_u64())
+            .unwrap_or(0) as u32;
+        out.push(LspTextEdit {
+            path: path.clone(),
+            start_line,
+            start_character,
+            end_line,
+            end_character,
+            new_text: new_text.to_string(),
+        });
     }
 }
 

@@ -1,4 +1,4 @@
-import { createEffect, onCleanup, onMount } from "solid-js";
+import { createEffect, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
 import { EditorState, StateEffect, StateField } from "@codemirror/state";
 import {
@@ -117,6 +117,38 @@ const breakpointState = StateField.define<number[]>({
   },
 });
 
+class CoverageMarker extends GutterMarker {
+  constructor(readonly covered: boolean) {
+    super();
+  }
+  toDOM() {
+    const bar = document.createElement("span");
+    bar.className = this.covered ? "cm-cov-hit" : "cm-cov-miss";
+    bar.textContent = "▎";
+    return bar;
+  }
+}
+
+const covHitMarker = new CoverageMarker(true);
+const covMissMarker = new CoverageMarker(false);
+
+interface CoverageLinesPayload {
+  covered: number[];
+  uncovered: number[];
+}
+
+const setCoverageEffect = StateEffect.define<CoverageLinesPayload>();
+
+const coverageState = StateField.define<CoverageLinesPayload>({
+  create: () => ({ covered: [], uncovered: [] }),
+  update(prev, tr) {
+    for (const ef of tr.effects) {
+      if (ef.is(setCoverageEffect)) return ef.value;
+    }
+    return prev;
+  },
+});
+
 class InlayHintWidget extends WidgetType {
   constructor(readonly label: string) {
     super();
@@ -216,6 +248,21 @@ interface LspInlayHint {
   kind?: number;
 }
 
+interface LspTextEdit {
+  path: string;
+  start_line: number;
+  start_character: number;
+  end_line: number;
+  end_character: number;
+  new_text: string;
+}
+
+interface LspCodeAction {
+  title: string;
+  kind?: string;
+  edits: LspTextEdit[];
+}
+
 interface CodeEditorProps {
   filePath: string;
   value: string;
@@ -223,11 +270,15 @@ interface CodeEditorProps {
   diagnostics?: EditorDiagnostic[];
   oraclePreviews?: OracleInlinePreview[];
   breakpointLines?: number[];
+  coveredLines?: number[];
+  uncoveredLines?: number[];
+  insertTextSignal?: { seq: number; text: string };
   jumpTo?: JumpTarget;
   onChange?: (value: string) => void;
   onSave?: () => void;
   onToggleBreakpoint?: (line: number) => void;
   onGotoLocation?: (path: string, line: number, column: number) => void;
+  onCopyText?: (text: string) => void;
 }
 
 const imperialRomanTheme = EditorView.theme(
@@ -299,6 +350,28 @@ export function CodeEditor(props: CodeEditorProps) {
   let containerRef: HTMLDivElement | undefined;
   let view: EditorView | undefined;
   let currentLoadedPath = "";
+  const [quickFixes, setQuickFixes] = createSignal<LspCodeAction[]>([]);
+  const [quickFixCoords, setQuickFixCoords] = createSignal<{ x: number; y: number } | null>(null);
+  const [quickFixStatus, setQuickFixStatus] = createSignal("");
+
+  const applyCodeAction = (action: LspCodeAction) => {
+    if (!view) return;
+    const doc = view.state.doc;
+    const changes = action.edits
+      .filter((e) => e.path.replace(/\\/g, "/").toLowerCase() === props.filePath.replace(/\\/g, "/").toLowerCase())
+      .map((e) => {
+        const sLine = doc.line(Math.max(1, Math.min(doc.lines, e.start_line)));
+        const eLine = doc.line(Math.max(1, Math.min(doc.lines, e.end_line)));
+        const from = Math.min(sLine.to, sLine.from + e.start_character);
+        const to = Math.min(eLine.to, eLine.from + e.end_character);
+        return { from, to, insert: e.new_text };
+      });
+    if (changes.length > 0) {
+      view.dispatch({ changes });
+    }
+    setQuickFixes([]);
+    setQuickFixCoords(null);
+  };
 
   const lspHoverExt = (filePath: string) =>
     hoverTooltip(async (editorView, pos) => {
@@ -362,6 +435,7 @@ export function CodeEditor(props: CodeEditorProps) {
     const isRust = filePath.endsWith(".rs");
     const extensions = [
       breakpointState,
+      coverageState,
       gutter({
         class: "cm-bp-gutter",
         lineMarker(editorView, line) {
@@ -377,6 +451,16 @@ export function CodeEditor(props: CodeEditorProps) {
             props.onToggleBreakpoint?.(lineNo);
             return true;
           },
+        },
+      }),
+      gutter({
+        class: "cm-cov-gutter",
+        lineMarker(editorView, line) {
+          const lineNo = editorView.state.doc.lineAt(line.from).number;
+          const cov = editorView.state.field(coverageState);
+          if (cov.covered.includes(lineNo)) return covHitMarker;
+          if (cov.uncovered.includes(lineNo)) return covMissMarker;
+          return null;
         },
       }),
       lineNumbers(),
@@ -396,6 +480,40 @@ export function CodeEditor(props: CodeEditorProps) {
           key: "Mod-s",
           run: () => {
             props.onSave?.();
+            return true;
+          },
+        },
+        {
+          key: "Mod-.",
+          run: (editorView) => {
+            if (!props.lspActive || !filePath.endsWith(".rs")) {
+              setQuickFixStatus("Start rust-analyzer LSP to use Quick-Fixes.");
+              return false;
+            }
+            const sel = editorView.state.selection.main;
+            const sLine = editorView.state.doc.lineAt(sel.from);
+            const eLine = editorView.state.doc.lineAt(sel.to);
+            const coords = editorView.coordsAtPos(sel.head);
+            setQuickFixCoords({
+              x: coords ? coords.left : 48,
+              y: coords ? coords.bottom + 4 : 48,
+            });
+            setQuickFixStatus("Querying rust-analyzer code actions...");
+            invoke<LspCodeAction[]>("lsp_code_actions", {
+              path: filePath,
+              startLine: sLine.number,
+              startCharacter: sel.from - sLine.from,
+              endLine: eLine.number,
+              endCharacter: sel.to - eLine.from,
+            })
+              .then((actions) => {
+                setQuickFixes(actions);
+                setQuickFixStatus(actions.length ? "" : "No quick-fixes available at cursor.");
+              })
+              .catch((err) => {
+                setQuickFixes([]);
+                setQuickFixStatus(String(err));
+              });
             return true;
           },
         },
@@ -420,6 +538,24 @@ export function CodeEditor(props: CodeEditorProps) {
         ...defaultKeymap,
         ...historyKeymap,
       ]),
+      EditorView.domEventHandlers({
+        copy(_event, editorView) {
+          const sel = editorView.state.selection.main;
+          if (!sel.empty) {
+            const text = editorView.state.sliceDoc(sel.from, sel.to);
+            props.onCopyText?.(text);
+          }
+          return false;
+        },
+        cut(_event, editorView) {
+          const sel = editorView.state.selection.main;
+          if (!sel.empty) {
+            const text = editorView.state.sliceDoc(sel.from, sel.to);
+            props.onCopyText?.(text);
+          }
+          return false;
+        },
+      }),
       EditorView.updateListener.of((update) => {
         if (update.docChanged) {
           props.onChange?.(update.state.doc.toString());
@@ -545,9 +681,76 @@ export function CodeEditor(props: CodeEditorProps) {
     }, 350);
   });
 
+  createEffect(() => {
+    const covered = props.coveredLines ?? [];
+    const uncovered = props.uncoveredLines ?? [];
+    if (!view) return;
+    view.dispatch({
+      effects: setCoverageEffect.of({ covered, uncovered }),
+    });
+  });
+
+  let lastInsertSeq = 0;
+  createEffect(() => {
+    const sig = props.insertTextSignal;
+    if (!sig || !view || sig.seq === lastInsertSeq) return;
+    lastInsertSeq = sig.seq;
+    const sel = view.state.selection.main;
+    view.dispatch({
+      changes: { from: sel.from, to: sel.to, insert: sig.text },
+      selection: { anchor: sel.from + sig.text.length },
+    });
+    view.focus();
+  });
+
   onCleanup(() => {
     view?.destroy();
   });
 
-  return <div class="code-editor-host" ref={containerRef} />;
+  return (
+    <div class="code-editor-wrap" style={{ position: "relative", height: "100%", width: "100%" }}>
+      <div class="code-editor-host" ref={containerRef} />
+      <Show when={quickFixCoords()}>
+        {(coords) => (
+          <div
+            class="quickfix-popover"
+            style={{
+              position: "fixed",
+              left: `${Math.min(coords().x, window.innerWidth - 360)}px`,
+              top: `${Math.min(coords().y, window.innerHeight - 240)}px`,
+            }}
+          >
+            <div class="quickfix-head">
+              <span>⚡ Rust-Analyzer Quick-Fixes</span>
+              <button
+                class="icon-btn"
+                onClick={() => {
+                  setQuickFixes([]);
+                  setQuickFixCoords(null);
+                  setQuickFixStatus("");
+                }}
+              >
+                ✕
+              </button>
+            </div>
+            <Show when={quickFixStatus()}>
+              <p class="muted" style={{ margin: "6px 8px", "font-size": "12px" }}>
+                {quickFixStatus()}
+              </p>
+            </Show>
+            <For each={quickFixes()}>
+              {(action) => (
+                <button class="quickfix-item" onClick={() => applyCodeAction(action)}>
+                  <span>{action.title}</span>
+                  <Show when={action.kind}>
+                    <span class="tag">{action.kind}</span>
+                  </Show>
+                </button>
+              )}
+            </For>
+          </div>
+        )}
+      </Show>
+    </div>
+  );
 }

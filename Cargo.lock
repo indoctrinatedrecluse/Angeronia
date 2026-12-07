@@ -54,7 +54,7 @@ dependencies = [
 
 [[package]]
 name = "angeronia"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "angeronia-core",
  "serde",
@@ -68,7 +68,7 @@ dependencies = [
 
 [[package]]
 name = "angeronia-core"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "base64 0.22.1",
  "cargo_metadata",
@@ -92,7 +92,7 @@ dependencies = [
 
 [[package]]
 name = "angeronia-setup"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "serde",
  "serde_json",

@@ -1389,7 +1389,7 @@ export function App() {
 
       <HelpModals
         active={helpModal()}
-        appVersion="0.1.2"
+        appVersion="0.1.3"
         rustEdition={status().rust_edition}
         modules={status().modules}
         commands={paletteCommands()}

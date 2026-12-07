@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-07
+### Fixed
+- **Editor & Bottom Forge/Diagnostics Containment (`src/App.css`):** Changed `.scriptorium-stage` and `.split-pane-col` to `minmax(0, 1fr)` with `overflow: hidden` and constrained `.code-editor-wrap` / `.editor-panes-grid` with `min-height: 0; overflow: hidden` so long files scroll cleanly inside CodeMirror 6 without overlapping or obscuring the bottom Forge, Diagnostics, or Refs & Marks panes.
+- **Bottom Forge & Terminal Toolbar Spacing (`src/App.css`):** Changed `.forge-deck` from fixed `38px 1fr` to `auto minmax(0, 1fr)` and added `flex-wrap: wrap` with compact button sizing on `.forge-bar` / `.terminal-toolbar` so multi-tab terminal buttons never overlap the upper terminal surface.
+
 ## [0.1.2] - 2026-12-07
 ### Added
 - **LSP Navigation & Refactoring Pro (`F2`, `Shift+F12`, Breadcrumbs):** Added `textDocument/rename` inline rename popover with atomic multi-file `lsp_apply_edits`, `textDocument/references` panel (`Refs & Marks`), and live `tree-sitter-rust` clickable symbol breadcrumbs above CodeMirror 6.

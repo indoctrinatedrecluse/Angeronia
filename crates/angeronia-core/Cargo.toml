@@ -1,6 +1,6 @@
 [package]
 name = "angeronia-core"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2024"
 description = "Core Rust IDE engine for Angeronia (LSP, Cargo, PTY, Oracles, Crates Forum)"
 

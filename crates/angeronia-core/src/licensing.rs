@@ -101,7 +101,22 @@ fn read_machine_guid() -> Option<String> {
     crypto.get_value::<String, _>("MachineGuid").ok()
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "macos")]
+fn read_machine_guid() -> Option<String> {
+    let out = std::process::Command::new("ioreg")
+        .args(["-rd1", "-c", "IOPlatformExpertDevice"])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    for line in text.lines() {
+        if line.contains("IOPlatformUUID") {
+            return line.split('"').nth(3).map(str::to_string);
+        }
+    }
+    None
+}
+
+#[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
 fn read_machine_guid() -> Option<String> {
     std::fs::read_to_string("/etc/machine-id")
         .ok()
@@ -190,14 +205,44 @@ fn dpapi_unprotect(encoded: &str) -> Result<String, String> {
 
 #[cfg(not(target_os = "windows"))]
 fn dpapi_protect(plaintext: &str) -> Result<String, String> {
-    Ok(B64.encode(plaintext.as_bytes()))
+    if let Ok(entry) = keyring::Entry::new("angeronia-ide", "license-key")
+        && entry.set_password(plaintext).is_ok()
+    {
+        return Ok("KEYRING".to_string());
+    }
+    let key = Sha256::digest(compute_hwid().as_bytes());
+    let xored: Vec<u8> = plaintext
+        .as_bytes()
+        .iter()
+        .enumerate()
+        .map(|(i, b)| b ^ key[i % key.len()])
+        .collect();
+    Ok(format!("ANGK1:{}", B64.encode(&xored)))
 }
 
 #[cfg(not(target_os = "windows"))]
 fn dpapi_unprotect(encoded: &str) -> Result<String, String> {
+    let trimmed = encoded.trim();
+    if trimmed == "KEYRING" {
+        let entry = keyring::Entry::new("angeronia-ide", "license-key")
+            .map_err(|e| format!("Keyring error: {e}"))?;
+        return entry
+            .get_password()
+            .map_err(|e| format!("Failed to read license from OS keyring: {e}"));
+    }
+    let b64 = trimmed.strip_prefix("ANGK1:").unwrap_or(trimmed);
     let raw = B64
-        .decode(encoded.trim())
+        .decode(b64)
         .map_err(|e| format!("Invalid license blob: {e}"))?;
+    if trimmed.starts_with("ANGK1:") {
+        let key = Sha256::digest(compute_hwid().as_bytes());
+        let plain: Vec<u8> = raw
+            .iter()
+            .enumerate()
+            .map(|(i, b)| b ^ key[i % key.len()])
+            .collect();
+        return Ok(String::from_utf8_lossy(&plain).to_string());
+    }
     Ok(String::from_utf8_lossy(&raw).to_string())
 }
 

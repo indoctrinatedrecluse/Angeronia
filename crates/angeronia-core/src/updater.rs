@@ -103,18 +103,38 @@ pub async fn check_for_updates() -> Result<UpdateCheckResult, String> {
     let latest = rel.tag_name.trim_start_matches('v').to_string();
     let update_available = is_newer_version(&current, &latest);
 
-    let preferred_asset = rel
-        .assets
-        .iter()
-        .find(|a| {
-            let n = a.name.to_ascii_lowercase();
-            n.ends_with(".exe") && n.contains("setup")
-        })
-        .or_else(|| {
-            rel.assets
-                .iter()
-                .find(|a| a.name.to_ascii_lowercase().ends_with(".exe"))
-        });
+    let preferred_asset = match std::env::consts::OS {
+        "macos" => rel
+            .assets
+            .iter()
+            .find(|a| a.name.to_ascii_lowercase().ends_with(".dmg"))
+            .or_else(|| {
+                rel.assets
+                    .iter()
+                    .find(|a| a.name.to_ascii_lowercase().ends_with(".app.tar.gz"))
+            }),
+        "linux" => rel
+            .assets
+            .iter()
+            .find(|a| a.name.to_ascii_lowercase().ends_with(".appimage"))
+            .or_else(|| {
+                rel.assets
+                    .iter()
+                    .find(|a| a.name.to_ascii_lowercase().ends_with(".deb"))
+            }),
+        _ => rel
+            .assets
+            .iter()
+            .find(|a| {
+                let n = a.name.to_ascii_lowercase();
+                n.ends_with(".exe") && n.contains("setup")
+            })
+            .or_else(|| {
+                rel.assets
+                    .iter()
+                    .find(|a| a.name.to_ascii_lowercase().ends_with(".exe"))
+            }),
+    };
 
     Ok(UpdateCheckResult {
         current_version: current,
@@ -215,16 +235,42 @@ where
         message: "Launching installer for seamless update...".to_string(),
     });
 
-    let mut cmd = std::process::Command::new(&dest_path);
-    cmd.arg("--update");
     #[cfg(target_os = "windows")]
     {
+        let mut cmd = std::process::Command::new(&dest_path);
+        cmd.arg("--update");
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x08000000;
         cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd.spawn()
+            .map_err(|e| format!("Failed to launch downloaded installer: {e}"))?;
     }
-    cmd.spawn()
-        .map_err(|e| format!("Failed to launch downloaded installer: {e}"))?;
+
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&dest_path)
+            .spawn()
+            .map_err(|e| format!("Failed to open macOS update package: {e}"))?;
+    }
+
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    {
+        let lower = safe_name.to_ascii_lowercase();
+        if lower.ends_with(".appimage") {
+            let _ = std::process::Command::new("chmod")
+                .args(["+x", &dest_path.to_string_lossy()])
+                .status();
+            std::process::Command::new(&dest_path)
+                .spawn()
+                .map_err(|e| format!("Failed to launch AppImage update: {e}"))?;
+        } else {
+            std::process::Command::new("xdg-open")
+                .arg(&dest_path)
+                .spawn()
+                .map_err(|e| format!("Failed to open Linux update package: {e}"))?;
+        }
+    }
 
     Ok(())
 }

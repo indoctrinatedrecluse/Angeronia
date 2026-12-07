@@ -60,10 +60,67 @@ jobs:
           }
           $notes | Set-Content -Path "dist-release/RELEASE_NOTES.md" -Encoding UTF8
 
-      - name: Publish GitHub Release
+      - name: Publish Windows Release Assets
         uses: softprops/action-gh-release@v2
         with:
           body_path: dist-release/RELEASE_NOTES.md
           files: |
             dist-release/Angeronia-Setup-*.exe
             dist-release/Angeronia-*-portable.zip
+
+  build-macos-release:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install dependencies & build Tauri macOS bundle
+        run: |
+          npm ci
+          npx tauri build --bundles dmg,app
+
+      - name: Publish macOS Release Assets
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            src-tauri/target/release/bundle/dmg/*.dmg
+            src-tauri/target/release/bundle/macos/*.tar.gz
+
+  build-linux-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux WebKitGTK dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libxdo-dev libssl-dev
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install dependencies & build Tauri Linux bundles
+        run: |
+          npm ci
+          npx tauri build --bundles deb,appimage
+
+      - name: Publish Linux Release Assets
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            src-tauri/target/release/bundle/deb/*.deb
+            src-tauri/target/release/bundle/appimage/*.AppImage

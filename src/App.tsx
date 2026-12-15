@@ -50,6 +50,7 @@ import {
 import angeroniaIcon from "./assets/angeronia-icon.png";
 import {
   CodeEditor,
+  EditorTelemetry,
   GitDiffHunksPayload,
   JumpTarget,
   LspReferenceItem,
@@ -315,6 +316,35 @@ export function App() {
       }
     })(),
   );
+  const [editorTelemetry, setEditorTelemetry] = createSignal<EditorTelemetry>({
+    line: 1,
+    col: 1,
+    selectedChars: 0,
+    eol: "LF",
+    lineCount: 1,
+  });
+  const [wordWrap, setWordWrap] = createSignal(false);
+  const [showWhitespace, setShowWhitespace] = createSignal(false);
+  const [openGotoLineSeq, setOpenGotoLineSeq] = createSignal(0);
+  const [closedTabs, setClosedTabs] = createSignal<{ path: string; name: string }[]>([]);
+
+  const zoomEditorFont = (delta: number | "reset") => {
+    setThemeSettings((prev) => {
+      const nextSize =
+        delta === "reset"
+          ? 14
+          : Math.max(10, Math.min(24, (prev.editorFontSize ?? 14) + delta));
+      return { ...prev, editorFontSize: nextSize };
+    });
+  };
+
+  const reopenLastClosedTab = () => {
+    const stack = closedTabs();
+    if (stack.length === 0) return;
+    const last = stack[stack.length - 1];
+    setClosedTabs(stack.slice(0, -1));
+    openFileInTab(last.path, last.name);
+  };
 
   createEffect(() => {
     localStorage.setItem(
@@ -718,6 +748,18 @@ export function App() {
       } else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "v") {
         e.preventDefault();
         setRightPillar("clipboard");
+      } else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "t") {
+        e.preventDefault();
+        reopenLastClosedTab();
+      } else if (e.ctrlKey && !e.shiftKey && (e.key === "=" || e.key === "+")) {
+        e.preventDefault();
+        zoomEditorFont(1);
+      } else if (e.ctrlKey && !e.shiftKey && e.key === "-") {
+        e.preventDefault();
+        zoomEditorFont(-1);
+      } else if (e.ctrlKey && !e.shiftKey && e.key === "0") {
+        e.preventDefault();
+        zoomEditorFont("reset");
       } else if (e.ctrlKey && !e.shiftKey && e.key === "`") {
         e.preventDefault();
         setForgeTab("terminal");
@@ -1127,6 +1169,13 @@ export function App() {
   };
 
   const forceCloseTab = (path: string) => {
+    const closing = tabs().find((t) => t.path === path);
+    if (closing) {
+      setClosedTabs((prev) => [
+        ...prev.filter((x) => x.path !== closing.path).slice(-19),
+        { path: closing.path, name: closing.name },
+      ]);
+    }
     const nextTabs = tabs().filter((t) => t.path !== path);
     setTabs(nextTabs);
     if (activeTabPath() === path) {
@@ -1282,6 +1331,13 @@ export function App() {
     { id: "domains", category: "View / Pillars", label: "Domain Studios (Rustdoc, Bitfield, DB, Probe-RS, WSL2/SSH, Docker)", run: () => setRightPillar("domains") },
     { id: "pro-ext", category: "View / Pillars", label: "Pro Rust Extensions (Serde, Criterion, Tracing, WS/GraphQL/gRPC, Shader, Binary)", run: () => setRightPillar("pro") },
     { id: "format-rust", category: "Editor", label: "Format Active Rust File (rustfmt)", shortcut: "Ctrl+Shift+I", run: formatActiveRustFile },
+    { id: "goto-line", category: "Editor", label: "Go to Line / Column...", shortcut: "Ctrl+G", run: () => setOpenGotoLineSeq((n) => n + 1) },
+    { id: "toggle-wrap", category: "Editor", label: "Toggle Word Wrap", shortcut: "Alt+Z", run: () => setWordWrap((v) => !v) },
+    { id: "toggle-ws", category: "Editor", label: "Toggle Render Whitespace", run: () => setShowWhitespace((v) => !v) },
+    { id: "zoom-in", category: "Editor", label: "Editor Font Zoom In", shortcut: "Ctrl+=", run: () => zoomEditorFont(1) },
+    { id: "zoom-out", category: "Editor", label: "Editor Font Zoom Out", shortcut: "Ctrl+-", run: () => zoomEditorFont(-1) },
+    { id: "zoom-reset", category: "Editor", label: "Editor Font Reset (14px)", shortcut: "Ctrl+0", run: () => zoomEditorFont("reset") },
+    { id: "reopen-tab", category: "File", label: "Reopen Last Closed Tab", shortcut: "Ctrl+Shift+T", run: reopenLastClosedTab },
     { id: "clipboard", category: "Edit", label: "The Scribe (Clipboard History)", shortcut: "Ctrl+Shift+V", run: () => setRightPillar("clipboard") },
     { id: "themes", category: "View / Pillars", label: "Theme & Keymap Studio", run: () => setRightPillar("themes") },
     { id: "aichat", category: "AI", label: "BYOK AI Chat", run: () => setRightPillar("aichat") },
@@ -2090,6 +2146,9 @@ export function App() {
                       value={tab().content}
                       languageOverride={activeLanguageOverride()}
                       lspActive={lspStatus().running}
+                      wordWrap={wordWrap()}
+                      showWhitespace={showWhitespace()}
+                      openGotoLineSeq={openGotoLineSeq()}
                       diagnostics={activeFileDiagnostics()}
                       oraclePreviews={activeOraclePreviews()}
                       breakpointLines={activeBreakpointLines()}
@@ -2106,6 +2165,8 @@ export function App() {
                       onToggleBreakpoint={(ln) => toggleBreakpoint(tab().path, ln)}
                       onToggleBookmark={(ln) => toggleBookmark(tab().path, ln)}
                       onCursorLineChange={refreshBreadcrumbs}
+                      onTelemetryChange={setEditorTelemetry}
+                      onToggleWordWrap={() => setWordWrap((v) => !v)}
                       onShowReferences={(refs) => {
                         setReferencesList(refs);
                         setForgeTab("refs");
@@ -2150,6 +2211,8 @@ export function App() {
                             filePath={sec().path}
                             value={sec().content}
                             lspActive={lspStatus().running}
+                            wordWrap={wordWrap()}
+                            showWhitespace={showWhitespace()}
                             onChange={(next) => updateTabContent(sec().path, next)}
                             onSave={saveActiveTab}
                           />
@@ -2763,6 +2826,40 @@ export function App() {
             ? `Sanctum: ${workspaceRoot()}`
             : `Tauri v2 Monolith • Edition ${status().rust_edition}`}
         </span>
+        <Show when={activeTab()}>
+          <div class="status-telemetry-group">
+            <button
+              class="status-telemetry-btn"
+              onClick={() => setOpenGotoLineSeq((n) => n + 1)}
+              title="Go to Line / Column (Ctrl+G)"
+            >
+              Ln {editorTelemetry().line}, Col {editorTelemetry().col}
+              <Show when={editorTelemetry().selectedChars > 0}>
+                {` (${editorTelemetry().selectedChars} sel)`}
+              </Show>
+            </button>
+            <span class="status-telemetry-chip" title="Line endings">
+              {editorTelemetry().eol}
+            </span>
+            <span class="status-telemetry-chip" title="Encoding">
+              UTF-8
+            </span>
+            <button
+              class={`status-telemetry-btn ${wordWrap() ? "active" : ""}`}
+              onClick={() => setWordWrap((v) => !v)}
+              title="Toggle Word Wrap (Alt+Z)"
+            >
+              Wrap: {wordWrap() ? "On" : "Off"}
+            </button>
+            <button
+              class={`status-telemetry-btn ${showWhitespace() ? "active" : ""}`}
+              onClick={() => setShowWhitespace((v) => !v)}
+              title="Toggle Render Whitespace"
+            >
+              WS
+            </button>
+          </div>
+        </Show>
         <span class="lsp-status-pill" title={lspStatus().message}>
           <LicenseBadge
             tier={licenseState().tier}

@@ -1,6 +1,6 @@
 import { createEffect, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
-import { EditorState, StateEffect, StateField } from "@codemirror/state";
+import { Compartment, EditorState, StateEffect, StateField } from "@codemirror/state";
 import {
   crosshairCursor,
   Decoration,
@@ -10,15 +10,26 @@ import {
   EditorView,
   gutter,
   GutterMarker,
+  highlightWhitespace,
   hoverTooltip,
   keymap,
   lineNumbers,
   highlightActiveLine,
   highlightActiveLineGutter,
   rectangularSelection,
+  scrollPastEnd,
   WidgetType,
 } from "@codemirror/view";
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import {
+  copyLineDown,
+  defaultKeymap,
+  history,
+  historyKeymap,
+  indentWithTab,
+  moveLineDown,
+  moveLineUp,
+  toggleComment,
+} from "@codemirror/commands";
 import { rust } from "@codemirror/lang-rust";
 import {
   bracketMatching,
@@ -487,11 +498,28 @@ export interface LspReferenceItem {
   preview: string;
 }
 
+export interface EditorTelemetry {
+  line: number;
+  col: number;
+  selectedChars: number;
+  eol: "LF" | "CRLF";
+  lineCount: number;
+}
+
+interface StickyBreadcrumb {
+  kind: string;
+  name: string;
+  line: number;
+}
+
 interface CodeEditorProps {
   filePath: string;
   value: string;
   languageOverride?: string;
   lspActive?: boolean;
+  wordWrap?: boolean;
+  showWhitespace?: boolean;
+  openGotoLineSeq?: number;
   diagnostics?: EditorDiagnostic[];
   oraclePreviews?: OracleInlinePreview[];
   breakpointLines?: number[];
@@ -508,6 +536,8 @@ interface CodeEditorProps {
   onToggleBreakpoint?: (line: number) => void;
   onToggleBookmark?: (line: number) => void;
   onCursorLineChange?: (line: number) => void;
+  onTelemetryChange?: (telemetry: EditorTelemetry) => void;
+  onToggleWordWrap?: () => void;
   onShowReferences?: (refs: LspReferenceItem[]) => void;
   onWorkspaceModified?: () => void;
   onGotoLocation?: (path: string, line: number, column: number) => void;
@@ -607,9 +637,19 @@ const imperialHighlightStyle = HighlightStyle.define([
 
 export function CodeEditor(props: CodeEditorProps) {
   let containerRef: HTMLDivElement | undefined;
+  let minimapRef: HTMLDivElement | undefined;
+  let gotoInputRef: HTMLInputElement | undefined;
   let view: EditorView | undefined;
   let currentLoadedPath = "";
   let currentLoadedLang = "";
+  const wrapCompartment = new Compartment();
+  const whitespaceCompartment = new Compartment();
+
+  const [gotoOpen, setGotoOpen] = createSignal(false);
+  const [gotoInput, setGotoInput] = createSignal("");
+  const [stickyScopes, setStickyScopes] = createSignal<StickyBreadcrumb[]>([]);
+  const [viewportTopPct, setViewportTopPct] = createSignal(0);
+  const [viewportHeightPct, setViewportHeightPct] = createSignal(18);
   const [quickFixes, setQuickFixes] = createSignal<LspCodeAction[]>([]);
   const [quickFixCoords, setQuickFixCoords] = createSignal<{ x: number; y: number } | null>(null);
   const [quickFixStatus, setQuickFixStatus] = createSignal("");
@@ -786,6 +826,9 @@ export function CodeEditor(props: CodeEditorProps) {
       highlightActiveLine(),
       history(),
       bracketMatching(),
+      scrollPastEnd(),
+      wrapCompartment.of(props.wordWrap ? EditorView.lineWrapping : []),
+      whitespaceCompartment.of(props.showWhitespace ? highlightWhitespace() : []),
       imperialRomanTheme,
       syntaxHighlighting(imperialHighlightStyle),
       syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
@@ -807,6 +850,42 @@ export function CodeEditor(props: CodeEditorProps) {
             props.onFormatRequest?.();
             return true;
           },
+        },
+        {
+          key: "Mod-g",
+          run: (editorView) => {
+            const curLine = editorView.state.doc.lineAt(editorView.state.selection.main.head).number;
+            setGotoInput(String(curLine));
+            setGotoOpen(true);
+            queueMicrotask(() => {
+              gotoInputRef?.focus();
+              gotoInputRef?.select();
+            });
+            return true;
+          },
+        },
+        {
+          key: "Alt-z",
+          run: () => {
+            props.onToggleWordWrap?.();
+            return true;
+          },
+        },
+        {
+          key: "Mod-/",
+          run: toggleComment,
+        },
+        {
+          key: "Alt-ArrowUp",
+          run: moveLineUp,
+        },
+        {
+          key: "Alt-ArrowDown",
+          run: moveLineDown,
+        },
+        {
+          key: "Shift-Alt-ArrowDown",
+          run: copyLineDown,
         },
         {
           key: "Mod-d",
@@ -942,9 +1021,7 @@ export function CodeEditor(props: CodeEditorProps) {
           props.onChange?.(update.state.doc.toString());
         }
         if (update.selectionSet || update.docChanged) {
-          const head = update.state.selection.main.head;
-          const ln = update.state.doc.lineAt(head).number;
-          props.onCursorLineChange?.(ln);
+          emitTelemetry(update.state);
         }
       }),
     ];
@@ -957,6 +1034,51 @@ export function CodeEditor(props: CodeEditorProps) {
     return EditorState.create({ doc, extensions });
   };
 
+  const emitTelemetry = (state: EditorState) => {
+    const sel = state.selection.main;
+    const lineObj = state.doc.lineAt(sel.head);
+    props.onCursorLineChange?.(lineObj.number);
+    const raw = state.doc.sliceString(0, Math.min(4096, state.doc.length));
+    props.onTelemetryChange?.({
+      line: lineObj.number,
+      col: sel.head - lineObj.from + 1,
+      selectedChars: Math.abs(sel.to - sel.from),
+      eol: raw.includes("\r\n") ? "CRLF" : "LF",
+      lineCount: state.doc.lines,
+    });
+  };
+
+  const updateViewportMetrics = () => {
+    if (!view) return;
+    const scroller = view.scrollDOM;
+    const total = Math.max(1, scroller.scrollHeight);
+    const client = Math.max(1, scroller.clientHeight);
+    const hPct = Math.min(100, Math.max(6, (client / total) * 100));
+    const maxScroll = Math.max(1, total - client);
+    const topPct = Math.min(100 - hPct, Math.max(0, (scroller.scrollTop / maxScroll) * (100 - hPct)));
+    setViewportHeightPct(hPct);
+    setViewportTopPct(topPct);
+  };
+
+  let stickyTimer = 0;
+  const refreshStickyScroll = () => {
+    if (!view) return;
+    const scrollTop = view.scrollDOM.scrollTop;
+    if (scrollTop <= 18 || !props.filePath.endsWith(".rs")) {
+      setStickyScopes([]);
+      return;
+    }
+    const block = view.lineBlockAtHeight(scrollTop + 4);
+    const topLine = view.state.doc.lineAt(block.from).number;
+    const src = view.state.doc.toString();
+    window.clearTimeout(stickyTimer);
+    stickyTimer = window.setTimeout(() => {
+      invoke<StickyBreadcrumb[]>("rust_breadcrumbs", { source: src, line: topLine })
+        .then((items) => setStickyScopes(items.slice(0, 3)))
+        .catch(() => setStickyScopes([]));
+    }, 90);
+  };
+
   onMount(() => {
     if (!containerRef) return;
     currentLoadedPath = props.filePath;
@@ -964,6 +1086,51 @@ export function CodeEditor(props: CodeEditorProps) {
     view = new EditorView({
       state: buildState(props.value, props.filePath),
       parent: containerRef,
+    });
+    emitTelemetry(view.state);
+    updateViewportMetrics();
+
+    const onScroll = () => {
+      updateViewportMetrics();
+      refreshStickyScroll();
+    };
+    const scroller = view.scrollDOM;
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    onCleanup(() => {
+      scroller.removeEventListener("scroll", onScroll);
+      window.clearTimeout(stickyTimer);
+    });
+  });
+
+  createEffect(() => {
+    const wrap = Boolean(props.wordWrap);
+    if (!view) return;
+    view.dispatch({
+      effects: wrapCompartment.reconfigure(wrap ? EditorView.lineWrapping : []),
+    });
+  });
+
+  createEffect(() => {
+    const ws = Boolean(props.showWhitespace);
+    if (!view) return;
+    view.dispatch({
+      effects: whitespaceCompartment.reconfigure(ws ? highlightWhitespace() : []),
+    });
+  });
+
+  let lastGotoSeq = 0;
+  createEffect(() => {
+    const seq = props.openGotoLineSeq ?? 0;
+    if (seq === 0 || seq === lastGotoSeq) return;
+    lastGotoSeq = seq;
+    if (view) {
+      const curLine = view.state.doc.lineAt(view.state.selection.main.head).number;
+      setGotoInput(String(curLine));
+    }
+    setGotoOpen(true);
+    queueMicrotask(() => {
+      gotoInputRef?.focus();
+      gotoInputRef?.select();
     });
   });
 
@@ -977,10 +1144,14 @@ export function CodeEditor(props: CodeEditorProps) {
       currentLoadedPath = nextPath;
       currentLoadedLang = nextLang;
       view.setState(buildState(nextVal, nextPath));
+      emitTelemetry(view.state);
+      updateViewportMetrics();
+      setStickyScopes([]);
     } else if (view.state.doc.toString() !== nextVal) {
       view.dispatch({
         changes: { from: 0, to: view.state.doc.length, insert: nextVal },
       });
+      updateViewportMetrics();
     }
   });
 
@@ -1128,15 +1299,123 @@ export function CodeEditor(props: CodeEditorProps) {
     view.focus();
   };
 
+  const scrubMinimap = (clientY: number) => {
+    if (!view || !minimapRef) return;
+    const rect = minimapRef.getBoundingClientRect();
+    const ratio = Math.min(1, Math.max(0, (clientY - rect.top) / Math.max(1, rect.height)));
+    const scroller = view.scrollDOM;
+    const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    scroller.scrollTop = ratio * maxScroll;
+  };
+
+  const handleMinimapMouseDown = (e: MouseEvent) => {
+    scrubMinimap(e.clientY);
+    const onMove = (ev: MouseEvent) => scrubMinimap(ev.clientY);
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  const submitGotoLine = (e: Event) => {
+    e.preventDefault();
+    if (!view) return;
+    const raw = gotoInput().trim();
+    const match = raw.match(/^(\d+)(?::(\d+))?$/);
+    if (!match) {
+      setGotoOpen(false);
+      return;
+    }
+    const lineNum = Math.max(1, Math.min(Number(match[1]), view.state.doc.lines));
+    const colNum = match[2] ? Math.max(1, Number(match[2])) : 1;
+    const lineInfo = view.state.doc.line(lineNum);
+    const pos = Math.min(lineInfo.from + colNum - 1, lineInfo.to);
+    view.dispatch({
+      selection: { anchor: pos },
+      effects: EditorView.scrollIntoView(pos, { y: "center" }),
+    });
+    setGotoOpen(false);
+    view.focus();
+  };
+
   onCleanup(() => {
     view?.destroy();
   });
 
   return (
     <div class="code-editor-wrap" style={{ position: "relative", height: "100%", width: "100%" }}>
+      <Show when={stickyScopes().length > 0}>
+        <div class="sticky-scroll-bar" title="Sticky Scroll — Click a scope to jump">
+          <For each={stickyScopes()}>
+            {(scope, idx) => (
+              <>
+                <Show when={idx() > 0}>
+                  <span class="sticky-sep">›</span>
+                </Show>
+                <button
+                  class="sticky-scope-btn"
+                  onClick={() => jumpFromMinimap(scope.line)}
+                  title={`Jump to ${scope.kind} ${scope.name} (line ${scope.line})`}
+                >
+                  <span class="sticky-kind">{scope.kind}</span>
+                  <span>{scope.name}</span>
+                </button>
+              </>
+            )}
+          </For>
+        </div>
+      </Show>
+      <Show when={gotoOpen()}>
+        <form
+          class="goto-line-popover"
+          onSubmit={submitGotoLine}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              setGotoOpen(false);
+              view?.focus();
+            }
+          }}
+        >
+          <span class="goto-lbl">Go to Line[:Col]</span>
+          <input
+            ref={gotoInputRef}
+            class="imperial-input goto-input"
+            value={gotoInput()}
+            onInput={(e) => setGotoInput(e.currentTarget.value)}
+            placeholder="42 or 42:10"
+          />
+          <button type="submit" class="imperial-btn primary">
+            Go
+          </button>
+          <button
+            type="button"
+            class="icon-btn"
+            onClick={() => {
+              setGotoOpen(false);
+              view?.focus();
+            }}
+          >
+            ✕
+          </button>
+        </form>
+      </Show>
       <div style={{ display: "flex", height: "100%", width: "100%", "min-height": 0 }}>
         <div class="code-editor-host" style={{ flex: 1, "min-width": 0 }} ref={containerRef} />
-        <div class="editor-minimap" title="Interactive Code Minimap — Click to jump">
+        <div
+          class="editor-minimap"
+          ref={minimapRef}
+          onMouseDown={handleMinimapMouseDown}
+          title="Interactive Code Minimap — Click or drag to scrub"
+        >
+          <div
+            class="minimap-viewport"
+            style={{
+              top: `${viewportTopPct()}%`,
+              height: `${viewportHeightPct()}%`,
+            }}
+          />
           <For each={minimapLines()}>
             {(m) => (
               <div

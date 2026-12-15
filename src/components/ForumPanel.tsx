@@ -1,4 +1,4 @@
-import { createSignal, For, onMount, Show } from "solid-js";
+import { createEffect, createSignal, For, onMount, Show } from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
@@ -90,8 +90,17 @@ export function ForumPanel(props: ForumPanelProps) {
   const [installAsDev, setInstallAsDev] = createSignal(false);
 
   const [installed, setInstalled] = createSignal<InstalledCrate[]>([]);
+  const [installingCrate, setInstallingCrate] = createSignal<string | null>(null);
   const [depGraph, setDepGraph] = createSignal<DepGraphData | null>(null);
   const [showGraph, setShowGraph] = createSignal(false);
+
+  createEffect(() => {
+    if (props.workspaceRoot) {
+      void refreshInstalled();
+    } else {
+      setInstalled([]);
+    }
+  });
 
   const loadDepGraph = async () => {
     if (!props.workspaceRoot) return;
@@ -181,9 +190,36 @@ export function ForumPanel(props: ForumPanelProps) {
     );
   };
 
+  const quickInstall = async (name: string, version: string) => {
+    if (!props.workspaceRoot) {
+      setErrorMsg("Open a Rust workspace folder first to install crates.");
+      return;
+    }
+    setInstallingCrate(name);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      await invoke("forum_install_crate", {
+        root: props.workspaceRoot,
+        name,
+        version,
+        features: [],
+        dev: false,
+      });
+      setStatusMsg(`Installed ${name} v${version} into Cargo.toml`);
+      await refreshInstalled();
+      props.onManifestChanged?.();
+    } catch (err) {
+      setErrorMsg(String(err));
+    } finally {
+      setInstallingCrate(null);
+    }
+  };
+
   const handleInstall = async () => {
     const detail = selectedDetail();
     if (!detail || !props.workspaceRoot) return;
+    setInstallingCrate(detail.name);
     setErrorMsg(null);
     setStatusMsg(null);
 
@@ -200,6 +236,8 @@ export function ForumPanel(props: ForumPanelProps) {
       props.onManifestChanged?.();
     } catch (err) {
       setErrorMsg(String(err));
+    } finally {
+      setInstallingCrate(null);
     }
   };
 
@@ -291,6 +329,24 @@ export function ForumPanel(props: ForumPanelProps) {
           <Settings2 size={13} />
         </button>
       </form>
+
+      <div class="badge-row" style={{ margin: "0" }}>
+        <For each={["serde", "tokio", "axum", "clap", "anyhow", "thiserror", "tracing", "reqwest"]}>
+          {(popular) => (
+            <button
+              type="button"
+              class="gold-badge"
+              style={{ cursor: "pointer" }}
+              onClick={() => {
+                setQuery(popular);
+                void handleSearch();
+              }}
+            >
+              {popular}
+            </button>
+          )}
+        </For>
+      </div>
 
       <Show when={showSources()}>
         <div class="ornate-card">
@@ -445,12 +501,26 @@ export function ForumPanel(props: ForumPanelProps) {
               </div>
               <p>{item.description}</p>
               <div class="badge-row">
+                <Show
+                  when={!installed().some((c) => c.name === item.name)}
+                  fallback={<span class="gold-badge">✓ Installed</span>}
+                >
+                  <button
+                    type="button"
+                    class="imperial-btn primary"
+                    disabled={!props.workspaceRoot || installingCrate() === item.name}
+                    onClick={() => quickInstall(item.name, item.max_version)}
+                  >
+                    <PackagePlus size={12} />{" "}
+                    {installingCrate() === item.name ? "Installing..." : "1-Click Install"}
+                  </button>
+                </Show>
                 <button
                   type="button"
                   class="imperial-btn"
                   onClick={() => inspectCrate(item.name)}
                 >
-                  <PackagePlus size={12} /> Configure &amp; Install
+                  Configure
                 </button>
                 <button
                   type="button"

@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-15
+### Added
+- **Text Editor Quality-of-Life Suite (`src/components/CodeEditor.tsx`, `src/App.tsx`):**
+  - **Live Status Bar Telemetry:** Displays `Ln X, Col Y` (with selection character count), `LF`/`CRLF`, `UTF-8`, and quick `Wrap` / `WS` toggles in the bottom status bar.
+  - **Go to Line / Column (`Ctrl+G`):** Floating `Go to Line[:Col]` popover (`42` or `42:10`), also clickable from the status bar and Command Palette.
+  - **Line Manipulation & Commenting:** `Ctrl+/` (`toggleComment`), `Alt+Up`/`Alt+Down` (`moveLineUp`/`moveLineDown`), and `Shift+Alt+Down` (`copyLineDown`).
+  - **Word Wrap (`Alt+Z`) & Render Whitespace:** Powered by CodeMirror 6 `Compartment`s so toggling preserves undo history and cursor position.
+  - **Editor Font Zoom (`Ctrl+=` / `Ctrl+-` / `Ctrl+0`):** Live-scales `editorFontSize` (`10–24px`, reset to `14px`).
+  - **Minimap Viewport Lens & Drag-Scrubbing:** Highlighted viewport lens tracking `.cm-scroller` with click-and-drag scrubbing plus `scrollPastEnd()`.
+  - **Sticky Scroll Header & Reopen Closed Tab (`Ctrl+Shift+T`):** Pins enclosing Rust `mod`/`impl`/`fn` scopes (`rust_breadcrumbs`) when scrolled down, and restores recently closed tabs from a stack.
+- **Pro Rust Extensions & Split Right Visual Stage:** Added **Serde & Schema Codegen** (JSON/SQL to Rust `struct`s + `sqlx::FromRow`), **Criterion Benchmark Runner**, **Tracing / Structured Log Visualizer**, **WebSocket / GraphQL / gRPC Tester**, **WGSL / GLSL Shader Studio**, and **Binary / ELF / PE Hex & Section Inspector**, alongside a 1-click **Forum** Cargo crate installer/remover and split vertical right visual stage.
+- **Industry-Standard Editor Enhancements:** Added gutter breakpoints & bookmarks, git diff hunks, `rust-analyzer` inlay hints, hover docs, `F2` rename, `Ctrl+.` quick-fixes, and `cargo-llvm-cov` coverage markers.
+
+### Fixed
+- **Rust Syntax Highlighting & Bounded Pane Resizing (`src/App.tsx`, `src/App.css`):** Fixed CodeMirror 6 Rust highlighting, enforced strict ±30% / viewport-aware bounds on all pane resizers (including on window resize), and ensured toolbars, tabs, and buttons wrap cleanly inside narrowed panes without overflowing out of bounds.
+
 ## [0.1.3] - 2026-12-07
 ### Fixed
 - **Editor & Bottom Forge/Diagnostics Containment (`src/App.css`):** Changed `.scriptorium-stage` and `.split-pane-col` to `minmax(0, 1fr)` with `overflow: hidden` and constrained `.code-editor-wrap` / `.editor-panes-grid` with `min-height: 0; overflow: hidden` so long files scroll cleanly inside CodeMirror 6 without overlapping or obscuring the bottom Forge, Diagnostics, or Refs & Marks panes.

@@ -1177,6 +1177,141 @@ async fn domain_docker_action(
     angeronia_core::domains::docker_action(Path::new(&root), &action, target.as_deref()).await
 }
 
+#[tauri::command]
+async fn rust_format_source(source: String) -> Result<String, String> {
+    angeronia_core::rust_tools::format_rust_source(&source).await
+}
+
+#[tauri::command]
+fn rust_outline(source: String) -> Vec<angeronia_core::rust_tools::OutlineSymbol> {
+    angeronia_core::rust_tools::extract_rust_outline(&source)
+}
+
+#[tauri::command]
+fn rust_call_graph(source: String) -> angeronia_core::rust_tools::CallOwnershipGraph {
+    angeronia_core::rust_tools::extract_call_ownership_graph(&source)
+}
+
+#[tauri::command]
+fn rust_module_graph(root: String) -> angeronia_core::rust_tools::ModuleGraph {
+    angeronia_core::rust_tools::extract_module_import_graph(Path::new(&root))
+}
+
+#[tauri::command]
+async fn git_file_hunks(
+    root: String,
+    file_path: String,
+) -> angeronia_core::git_studio::FileDiffHunks {
+    angeronia_core::git_studio::git_file_hunks(Path::new(&root), Path::new(&file_path)).await
+}
+
+#[tauri::command]
+async fn git_line_blame(root: String, file_path: String, line: u32) -> Option<String> {
+    angeronia_core::git_studio::git_line_blame(Path::new(&root), Path::new(&file_path), line).await
+}
+
+#[tauri::command]
+async fn annals_stash_action(
+    root: String,
+    action: String,
+    message: Option<String>,
+) -> Result<String, String> {
+    angeronia_core::git_studio::git_stash_action(Path::new(&root), &action, message.as_deref())
+        .await
+}
+
+#[tauri::command]
+async fn annals_worktree_list(root: String) -> Result<String, String> {
+    angeronia_core::git_studio::git_worktree_list(Path::new(&root)).await
+}
+
+#[tauri::command]
+async fn annals_gh_pr_list(root: String) -> Result<String, String> {
+    angeronia_core::git_studio::gh_pr_list(Path::new(&root)).await
+}
+
+#[tauri::command]
+fn deep_generate_structs(
+    input: String,
+    format: String,
+    root_name: String,
+) -> Result<String, String> {
+    angeronia_core::deep_rust::generate_rust_structs(&input, &format, &root_name)
+}
+
+#[tauri::command]
+fn deep_criterion_benches(root: String) -> Vec<angeronia_core::deep_rust::CriterionBenchItem> {
+    angeronia_core::deep_rust::scan_criterion_benchmarks(Path::new(&root))
+}
+
+#[tauri::command]
+async fn deep_cargo_tree_dups(root: String) -> angeronia_core::rust_tools::ToolCommandReport {
+    angeronia_core::deep_rust::run_cargo_tree_duplicates(Path::new(&root)).await
+}
+
+#[tauri::command]
+fn deep_parse_backtrace(
+    root: Option<String>,
+    trace: String,
+) -> Vec<angeronia_core::deep_rust::BacktraceFrame> {
+    let ws = root.filter(|s| !s.is_empty()).map(PathBuf::from);
+    angeronia_core::deep_rust::parse_rust_backtrace(ws.as_deref(), &trace)
+}
+
+#[tauri::command]
+fn deep_test_regex(pattern: String, text: String) -> angeronia_core::deep_rust::RegexTestReport {
+    angeronia_core::deep_rust::test_rust_regex(&pattern, &text)
+}
+
+#[tauri::command]
+fn deep_parse_tracing(ndjson: String) -> Vec<angeronia_core::deep_rust::TracingLogEvent> {
+    angeronia_core::deep_rust::parse_tracing_ndjson(&ndjson)
+}
+
+#[tauri::command]
+async fn deep_inspect_binary(
+    path: String,
+) -> Result<angeronia_core::deep_rust::BinaryInspectReport, String> {
+    angeronia_core::deep_rust::inspect_binary_file(Path::new(&path)).await
+}
+
+#[tauri::command]
+async fn deep_build_cargo_doc(root: String) -> angeronia_core::deep_rust::CargoDocReport {
+    angeronia_core::deep_rust::build_cargo_doc(Path::new(&root)).await
+}
+
+#[tauri::command]
+fn deep_scaffold_project(
+    parent_dir: String,
+    project_name: String,
+    template: String,
+) -> Result<String, String> {
+    angeronia_core::deep_rust::scaffold_rust_project(
+        Path::new(&parent_dir),
+        &project_name,
+        &template,
+    )
+}
+
+#[tauri::command]
+async fn deep_graphql_query(
+    url: String,
+    query: String,
+    variables_json: Option<String>,
+) -> Result<String, String> {
+    angeronia_core::deep_rust::run_graphql_query(&url, &query, variables_json.as_deref()).await
+}
+
+#[tauri::command]
+async fn deep_grpcurl(
+    endpoint: String,
+    method: Option<String>,
+    payload_json: Option<String>,
+) -> angeronia_core::rust_tools::ToolCommandReport {
+    angeronia_core::deep_rust::run_grpcurl(&endpoint, method.as_deref(), payload_json.as_deref())
+        .await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     install_panic_hook();
@@ -1329,7 +1464,27 @@ pub fn run() {
             forum_check_outdated,
             workspace_scan_todos,
             domain_docker_status,
-            domain_docker_action
+            domain_docker_action,
+            rust_format_source,
+            rust_outline,
+            rust_call_graph,
+            rust_module_graph,
+            git_file_hunks,
+            git_line_blame,
+            annals_stash_action,
+            annals_worktree_list,
+            annals_gh_pr_list,
+            deep_generate_structs,
+            deep_criterion_benches,
+            deep_cargo_tree_dups,
+            deep_parse_backtrace,
+            deep_test_regex,
+            deep_parse_tracing,
+            deep_inspect_binary,
+            deep_build_cargo_doc,
+            deep_scaffold_project,
+            deep_graphql_query,
+            deep_grpcurl
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

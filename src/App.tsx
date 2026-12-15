@@ -50,6 +50,7 @@ import {
 import angeroniaIcon from "./assets/angeronia-icon.png";
 import {
   CodeEditor,
+  GitDiffHunksPayload,
   JumpTarget,
   LspReferenceItem,
   OracleInlinePreview,
@@ -93,6 +94,8 @@ import {
 import { LicenseBadge, LicenseView } from "./components/LicenseBadge";
 import { LicenseModal } from "./components/LicenseModal";
 import { UpdateCheckResult, UpdaterModal } from "./components/UpdaterModal";
+import { VisualStagePanel } from "./components/VisualStagePanel";
+import { ProExtensionsPanel } from "./components/ProExtensionsPanel";
 import "./App.css";
 
 interface SanctumStatus {
@@ -195,6 +198,7 @@ type RightPillar =
   | "rusttools"
   | "studio"
   | "domains"
+  | "pro"
   | "clipboard"
   | "themes"
   | "aichat"
@@ -392,6 +396,60 @@ export function App() {
   // Breadcrumbs, References, Bookmarks, Cargo Features & Multi-Terminal
   const [breadcrumbs, setBreadcrumbs] = createSignal<BreadcrumbItem[]>([]);
   const [referencesList, setReferencesList] = createSignal<LspReferenceItem[]>([]);
+  const [gitHunks, setGitHunks] = createSignal<GitDiffHunksPayload>({
+    added: [],
+    modified: [],
+    deleted: [],
+  });
+  const [activeBlame, setActiveBlame] = createSignal<string | null>(null);
+  const [visualStageHeight, setVisualStageHeight] = createSignal(240);
+
+  const startVisualStageDrag = (e: MouseEvent) => {
+    e.preventDefault();
+    const startY = e.clientY;
+    const initH = visualStageHeight();
+    const onMove = (ev: MouseEvent) => {
+      const next = Math.max(150, Math.min(380, initH - (ev.clientY - startY)));
+      setVisualStageHeight(next);
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  const formatActiveRustFile = async () => {
+    const tab = activeTab();
+    if (!tab || !tab.path.endsWith(".rs")) return;
+    try {
+      const formatted = await invoke<string>("rust_format_source", {
+        source: tab.content,
+      });
+      if (formatted && formatted !== tab.content) {
+        updateActiveContent(formatted);
+      }
+    } catch (err) {
+      setLogs((prev) => [...prev, { text: String(err), kind: "err" }]);
+    }
+  };
+
+  createEffect(() => {
+    const tab = activeTab();
+    const root = workspaceRoot();
+    if (!tab || !root) {
+      setGitHunks({ added: [], modified: [], deleted: [] });
+      setActiveBlame(null);
+      return;
+    }
+    invoke<GitDiffHunksPayload>("git_file_hunks", {
+      root,
+      filePath: tab.path,
+    })
+      .then(setGitHunks)
+      .catch(() => setGitHunks({ added: [], modified: [], deleted: [] }));
+  });
   const [bookmarks, setBookmarks] = createSignal<Record<string, number[]>>(
     (() => {
       try {
@@ -427,6 +485,16 @@ export function App() {
 
   const refreshBreadcrumbs = (line: number) => {
     const tab = activeTab();
+    const root = workspaceRoot();
+    if (tab && root) {
+      invoke<string | null>("git_line_blame", {
+        root,
+        filePath: tab.path,
+        line,
+      })
+        .then(setActiveBlame)
+        .catch(() => setActiveBlame(null));
+    }
     if (!tab || !tab.path.endsWith(".rs")) {
       setBreadcrumbs([]);
       return;
@@ -1211,7 +1279,9 @@ export function App() {
     { id: "tribunal", category: "View / Pillars", label: "The Tribunal (DAP Debugger)", run: () => setRightPillar("tribunal") },
     { id: "rusttools", category: "View / Pillars", label: "Deep Rust Tooling & Crucible (ASM/MIR/LLVM-IR, Cov, Bloat)", run: () => setRightPillar("rusttools") },
     { id: "studio", category: "View / Pillars", label: "IDE Studio Tools (Courier, Alchemist, Tablet)", run: () => setRightPillar("studio") },
-    { id: "domains", category: "View / Pillars", label: "Domain Studios (Rustdoc, Bitfield, DB, Probe-RS, WSL2/SSH)", run: () => setRightPillar("domains") },
+    { id: "domains", category: "View / Pillars", label: "Domain Studios (Rustdoc, Bitfield, DB, Probe-RS, WSL2/SSH, Docker)", run: () => setRightPillar("domains") },
+    { id: "pro-ext", category: "View / Pillars", label: "Pro Rust Extensions (Serde, Criterion, Tracing, WS/GraphQL/gRPC, Shader, Binary)", run: () => setRightPillar("pro") },
+    { id: "format-rust", category: "Editor", label: "Format Active Rust File (rustfmt)", shortcut: "Ctrl+Shift+I", run: formatActiveRustFile },
     { id: "clipboard", category: "Edit", label: "The Scribe (Clipboard History)", shortcut: "Ctrl+Shift+V", run: () => setRightPillar("clipboard") },
     { id: "themes", category: "View / Pillars", label: "Theme & Keymap Studio", run: () => setRightPillar("themes") },
     { id: "aichat", category: "AI", label: "BYOK AI Chat", run: () => setRightPillar("aichat") },
@@ -1315,7 +1385,8 @@ export function App() {
         { label: "The Tribunal (Debugger)", run: () => setRightPillar("tribunal") },
         { label: "Deep Rust Tooling & Crucible", run: () => setRightPillar("rusttools") },
         { label: "IDE Studio Extensions", run: () => setRightPillar("studio") },
-        { label: "Domain Studios (Docs, Bits, DB, Probe, Remote)", run: () => setRightPillar("domains") },
+        { label: "Domain Studios (Docs, Bits, DB, Probe, Remote, Docker)", run: () => setRightPillar("domains") },
+        { label: "Pro Extensions (Serde, Bench, Net, Shader, Binary)", run: () => setRightPillar("pro") },
         { label: "The Scribe (Clipboard History)", shortcut: "Ctrl+Shift+V", run: () => setRightPillar("clipboard") },
         { label: "Theme & Keymap Studio", run: () => setRightPillar("themes") },
         { label: "", divider: true },
@@ -1740,9 +1811,16 @@ export function App() {
           <button
             class={`pillar-tab ${rightPillar() === "domains" ? "active" : ""}`}
             onClick={() => setRightPillar("domains")}
-            data-tip="Domain Studios — Rustdoc Preview, Bitfield/repr(C), SQLx/SQLite, Probe-RS, WSL2/SSH"
+            data-tip="Domain Studios — Rustdoc Preview, Bitfield/repr(C), SQLx/SQLite, Probe-RS, WSL2/SSH, Docker"
           >
             <Cpu size={19} />
+          </button>
+          <button
+            class={`pillar-tab ${rightPillar() === "pro" ? "active" : ""}`}
+            onClick={() => setRightPillar("pro")}
+            data-tip="Pro Rust Extensions — Serde Generator, Criterion, Backtrace, Tracing, WS/GraphQL/gRPC, Shader, Binary"
+          >
+            <Columns2 size={19} />
           </button>
           <button
             class={`pillar-tab ${rightPillar() === "clipboard" ? "active" : ""}`}
@@ -1859,6 +1937,32 @@ export function App() {
                 onSelectFile={handleSelectNode}
                 onRenameNode={renameCodexNode}
                 onDeleteNode={deleteCodexNode}
+              />
+            </Show>
+          </div>
+
+          <div
+            class="pane-resizer-h"
+            onMouseDown={startVisualStageDrag}
+            title="Resize Visual Stage"
+          />
+
+          <div class="visual-stage-dock" style={{ height: `${visualStageHeight()}px` }}>
+            <Show
+              when={isPaid()}
+              fallback={
+                <div class="codex-empty" style={{ padding: "14px" }}>
+                  👁️ <strong>Visual Stage</strong> (AST Outline, Call/Ownership SVG, Memory Map, Module Graph) requires a Paid license.
+                </div>
+              }
+            >
+              <VisualStagePanel
+                workspaceRoot={workspaceRoot()}
+                activePath={activeTab()?.path ?? ""}
+                activeCode={activeTab()?.content ?? ""}
+                diagCount={combinedDiagnostics().length}
+                errorCount={combinedDiagnostics().filter((d) => d.level === "error").length}
+                onJumpToLine={(ln) => jumpInActiveFile(ln)}
               />
             </Show>
           </div>
@@ -1992,10 +2096,13 @@ export function App() {
                       bookmarkLines={bookmarks()[tab().path] ?? []}
                       coveredLines={activeCoverage().covered}
                       uncoveredLines={activeCoverage().uncovered}
+                      gitHunks={gitHunks()}
+                      activeBlame={activeBlame()}
                       insertTextSignal={insertTextSignal()}
                       jumpTo={jumpTarget()}
                       onChange={updateActiveContent}
                       onSave={saveActiveTab}
+                      onFormatRequest={formatActiveRustFile}
                       onToggleBreakpoint={(ln) => toggleBreakpoint(tab().path, ln)}
                       onToggleBookmark={(ln) => toggleBookmark(tab().path, ln)}
                       onCursorLineChange={refreshBreadcrumbs}
@@ -2410,7 +2517,9 @@ export function App() {
                               ? "🛠️ IDE Studio Extensions"
                               : rightPillar() === "domains"
                                 ? "⚙️ Domain Studios"
-                                : rightPillar() === "clipboard"
+                                : rightPillar() === "pro"
+                                  ? "🚀 Pro Rust Extensions"
+                                  : rightPillar() === "clipboard"
                                   ? "📋 The Scribe — Clipboard"
                                   : rightPillar() === "themes"
                                     ? "🎨 Theme & Keymap Studio"
@@ -2548,6 +2657,23 @@ export function App() {
               />
             </Show>
 
+            <Show when={rightPillar() === "pro"}>
+              <ProExtensionsPanel
+                workspaceRoot={workspaceRoot()}
+                onInsertIntoEditor={(text) =>
+                  setInsertTextSignal((prev) => ({
+                    seq: (prev?.seq ?? 0) + 1,
+                    text,
+                  }))
+                }
+                onJumpToFile={(path, line) => {
+                  const name = path.split(/[/\\]/).pop() || path;
+                  openFileInTab(path, name, { line });
+                }}
+                onOpenWorkspace={(root) => loadWorkspace(root)}
+              />
+            </Show>
+
             <Show when={rightPillar() === "clipboard" || rightPillar() === "themes"}>
               <ClipboardAndThemePanel
                 mode={rightPillar() === "clipboard" ? "clipboard" : "themes"}
@@ -2598,6 +2724,32 @@ export function App() {
                 }}
               />
             </Show>
+            </Show>
+          </div>
+
+          <div
+            class="pane-resizer-h"
+            onMouseDown={startVisualStageDrag}
+            title="Resize Visual Stage"
+          />
+
+          <div class="visual-stage-dock" style={{ height: `${visualStageHeight()}px` }}>
+            <Show
+              when={isPaid()}
+              fallback={
+                <div class="codex-empty" style={{ padding: "14px" }}>
+                  👁️ <strong>Visual Stage</strong> (AST Outline, Call/Ownership SVG, Memory Map, Module Graph) requires a Paid license.
+                </div>
+              }
+            >
+              <VisualStagePanel
+                workspaceRoot={workspaceRoot()}
+                activePath={activeTab()?.path ?? ""}
+                activeCode={activeTab()?.content ?? ""}
+                diagCount={combinedDiagnostics().length}
+                errorCount={combinedDiagnostics().filter((d) => d.level === "error").length}
+                onJumpToLine={(ln) => jumpInActiveFile(ln)}
+              />
             </Show>
           </div>
         </aside>

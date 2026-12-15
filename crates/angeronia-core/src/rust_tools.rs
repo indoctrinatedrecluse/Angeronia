@@ -909,6 +909,323 @@ fn collect_breadcrumbs(node: Node, bytes: &[u8], target_row: usize, out: &mut Ve
     }
 }
 
+/// Formats Rust source code using `rustfmt --edition 2024`.
+pub async fn format_rust_source(source: &str) -> Result<String, String> {
+    use std::process::Stdio;
+    use tokio::io::AsyncWriteExt;
+
+    let mut child = Command::new("rustfmt")
+        .args(["--edition", "2024"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("rustfmt unavailable: {e}"))?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(source.as_bytes())
+            .await
+            .map_err(|e| format!("Failed writing to rustfmt stdin: {e}"))?;
+    }
+
+    let out = tokio::time::timeout(Duration::from_secs(10), child.wait_with_output())
+        .await
+        .map_err(|_| "rustfmt timed out".to_string())?
+        .map_err(|e| format!("rustfmt failed: {e}"))?;
+
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(if err.is_empty() {
+            "rustfmt failed due to syntax error".to_string()
+        } else {
+            err
+        });
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).to_string())
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct OutlineSymbol {
+    pub kind: String,
+    pub name: String,
+    pub visibility: String,
+    pub is_async: bool,
+    pub is_unsafe: bool,
+    pub line: u32,
+    pub depth: u32,
+}
+
+/// Extracts a hierarchical Rust AST symbol outline (`mod`, `struct`, `enum`, `trait`, `impl`, `fn`).
+pub fn extract_rust_outline(source: &str) -> Vec<OutlineSymbol> {
+    let mut parser = Parser::new();
+    if parser
+        .set_language(&tree_sitter_rust::LANGUAGE.into())
+        .is_err()
+    {
+        return Vec::new();
+    }
+    let Some(tree) = parser.parse(source, None) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    collect_outline(tree.root_node(), source.as_bytes(), 0, &mut out);
+    out
+}
+
+fn collect_outline(node: Node, bytes: &[u8], depth: u32, out: &mut Vec<OutlineSymbol>) {
+    let kind = node.kind();
+    let header_line = node
+        .utf8_text(bytes)
+        .ok()
+        .and_then(|t| t.lines().next())
+        .unwrap_or("");
+    let visibility = if header_line.contains("pub(crate)") {
+        "pub(crate)"
+    } else if header_line.contains("pub ") {
+        "pub"
+    } else {
+        "priv"
+    }
+    .to_string();
+    let is_async = header_line.contains("async ");
+    let is_unsafe = header_line.contains("unsafe ");
+
+    let name = match kind {
+        "mod_item" | "struct_item" | "enum_item" | "trait_item" | "function_item" => node
+            .child_by_field_name("name")
+            .and_then(|n| n.utf8_text(bytes).ok())
+            .map(str::to_string),
+        "impl_item" => Some(header_line.trim_end_matches('{').trim().to_string()),
+        _ => None,
+    };
+
+    let next_depth = if let Some(sym_name) = name {
+        out.push(OutlineSymbol {
+            kind: kind.trim_end_matches("_item").to_string(),
+            name: sym_name,
+            visibility,
+            is_async,
+            is_unsafe,
+            line: (node.start_position().row as u32) + 1,
+            depth,
+        });
+        depth + 1
+    } else {
+        depth
+    };
+
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        collect_outline(child, bytes, next_depth, out);
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CallGraphNode {
+    pub id: String,
+    pub label: String,
+    pub line: u32,
+    pub is_unsafe: bool,
+    pub is_async: bool,
+    pub has_mut_borrow: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CallGraphEdge {
+    pub from: String,
+    pub to: String,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CallOwnershipGraph {
+    pub nodes: Vec<CallGraphNode>,
+    pub edges: Vec<CallGraphEdge>,
+}
+
+/// Extracts function nodes, call edges, `&mut` borrow flags, and `unsafe` markers via `tree-sitter-rust`.
+pub fn extract_call_ownership_graph(source: &str) -> CallOwnershipGraph {
+    let mut parser = Parser::new();
+    if parser
+        .set_language(&tree_sitter_rust::LANGUAGE.into())
+        .is_err()
+    {
+        return CallOwnershipGraph {
+            nodes: Vec::new(),
+            edges: Vec::new(),
+        };
+    }
+    let Some(tree) = parser.parse(source, None) else {
+        return CallOwnershipGraph {
+            nodes: Vec::new(),
+            edges: Vec::new(),
+        };
+    };
+
+    let bytes = source.as_bytes();
+    let mut nodes = Vec::new();
+    let mut fn_names = BTreeSet::new();
+    collect_fn_nodes(tree.root_node(), bytes, &mut nodes, &mut fn_names);
+
+    let mut edges = Vec::new();
+    let mut edge_seen = BTreeSet::new();
+    collect_fn_edges(
+        tree.root_node(),
+        bytes,
+        None,
+        &fn_names,
+        &mut edges,
+        &mut edge_seen,
+    );
+
+    CallOwnershipGraph { nodes, edges }
+}
+
+fn collect_fn_nodes(
+    node: Node,
+    bytes: &[u8],
+    nodes: &mut Vec<CallGraphNode>,
+    fn_names: &mut BTreeSet<String>,
+) {
+    if node.kind() == "function_item"
+        && let Some(name) = node
+            .child_by_field_name("name")
+            .and_then(|n| n.utf8_text(bytes).ok())
+    {
+        let text = node.utf8_text(bytes).unwrap_or("");
+        let first_line = text.lines().next().unwrap_or("");
+        fn_names.insert(name.to_string());
+        nodes.push(CallGraphNode {
+            id: name.to_string(),
+            label: format!("fn {name}"),
+            line: (node.start_position().row as u32) + 1,
+            is_unsafe: first_line.contains("unsafe ") || text.contains("unsafe {"),
+            is_async: first_line.contains("async "),
+            has_mut_borrow: text.contains("&mut "),
+        });
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        collect_fn_nodes(child, bytes, nodes, fn_names);
+    }
+}
+
+fn collect_fn_edges(
+    node: Node,
+    bytes: &[u8],
+    current_fn: Option<&str>,
+    fn_names: &BTreeSet<String>,
+    edges: &mut Vec<CallGraphEdge>,
+    seen: &mut BTreeSet<(String, String)>,
+) {
+    let next_fn = if node.kind() == "function_item" {
+        node.child_by_field_name("name")
+            .and_then(|n| n.utf8_text(bytes).ok())
+    } else {
+        current_fn
+    };
+
+    if node.kind() == "call_expression"
+        && let Some(caller) = next_fn
+        && let Some(callee_node) = node.child_by_field_name("function")
+    {
+        let raw = callee_node.utf8_text(bytes).unwrap_or("");
+        let callee = raw.rsplit("::").next().unwrap_or(raw).trim();
+        if fn_names.contains(callee) && callee != caller {
+            let key = (caller.to_string(), callee.to_string());
+            if seen.insert(key) {
+                let call_text = node.utf8_text(bytes).unwrap_or("");
+                let kind = if call_text.contains("&mut") {
+                    "mut_borrow"
+                } else if call_text.contains('&') {
+                    "borrow"
+                } else {
+                    "call"
+                };
+                edges.push(CallGraphEdge {
+                    from: caller.to_string(),
+                    to: callee.to_string(),
+                    kind: kind.to_string(),
+                });
+            }
+        }
+    }
+
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        collect_fn_edges(child, bytes, next_fn, fn_names, edges, seen);
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ModuleGraphEdge {
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ModuleGraph {
+    pub modules: Vec<String>,
+    pub edges: Vec<ModuleGraphEdge>,
+}
+
+/// Scans `.rs` files in `root` to build a module & `use` import graph.
+pub fn extract_module_import_graph(root: &Path) -> ModuleGraph {
+    let mut modules = BTreeSet::new();
+    let mut edges = Vec::new();
+    let mut seen = BTreeSet::new();
+
+    for entry in ignore::WalkBuilder::new(root)
+        .hidden(true)
+        .git_ignore(true)
+        .filter_entry(|e| {
+            let n = e.file_name().to_string_lossy();
+            n != "target" && n != ".git" && n != "node_modules"
+        })
+        .build()
+        .flatten()
+    {
+        let p = entry.path();
+        if p.extension().and_then(|e| e.to_str()) != Some("rs") {
+            continue;
+        }
+        let stem = p
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("mod")
+            .to_string();
+        modules.insert(stem.clone());
+
+        if let Ok(content) = std::fs::read_to_string(p) {
+            for line in content.lines() {
+                let t = line.trim();
+                if let Some(rest) = t
+                    .strip_prefix("use crate::")
+                    .or_else(|| t.strip_prefix("mod "))
+                {
+                    let target = rest.split([':', ';', ' ', '{']).next().unwrap_or("").trim();
+                    if !target.is_empty()
+                        && target != stem
+                        && seen.insert((stem.clone(), target.to_string()))
+                    {
+                        modules.insert(target.to_string());
+                        edges.push(ModuleGraphEdge {
+                            from: stem.clone(),
+                            to: target.to_string(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    ModuleGraph {
+        modules: modules.into_iter().take(40).collect(),
+        edges: edges.into_iter().take(80).collect(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

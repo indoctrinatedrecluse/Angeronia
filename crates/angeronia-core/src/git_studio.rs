@@ -383,3 +383,201 @@ pub async fn gh_view_run_logs(root: &Path, run_id: u64) -> Result<String, String
     let text = String::from_utf8_lossy(&out.stdout).to_string();
     Ok(truncate_bounded(&text, 16_384))
 }
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FileDiffHunks {
+    pub added: Vec<u32>,
+    pub modified: Vec<u32>,
+    pub deleted: Vec<u32>,
+}
+
+/// Parses `git diff -U0` into per-line added/modified/deleted markers for CodeMirror gutter.
+pub async fn git_file_hunks(root: &Path, file_path: &Path) -> FileDiffHunks {
+    let mut added = Vec::new();
+    let mut modified = Vec::new();
+    let mut deleted = Vec::new();
+
+    let Ok(out) = Command::new("git")
+        .args(["diff", "-U0", "--"])
+        .arg(file_path)
+        .current_dir(root)
+        .output()
+        .await
+    else {
+        return FileDiffHunks {
+            added,
+            modified,
+            deleted,
+        };
+    };
+    if !out.status.success() {
+        return FileDiffHunks {
+            added,
+            modified,
+            deleted,
+        };
+    }
+
+    let text = String::from_utf8_lossy(&out.stdout);
+    for line in text.lines() {
+        if !line.starts_with("@@") {
+            continue;
+        }
+        // Format: @@ -old_start[,old_count] +new_start[,new_count] @@
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() < 3 {
+            continue;
+        }
+        let old_part = parts[1].trim_start_matches('-');
+        let new_part = parts[2].trim_start_matches('+');
+        let old_count: u32 = old_part
+            .split(',')
+            .nth(1)
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(1);
+        let new_start: u32 = new_part
+            .split(',')
+            .next()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(1);
+        let new_count: u32 = new_part
+            .split(',')
+            .nth(1)
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(1);
+
+        if new_count == 0 {
+            deleted.push(new_start.max(1));
+        } else if old_count == 0 {
+            for l in new_start..(new_start + new_count) {
+                added.push(l);
+            }
+        } else {
+            for l in new_start..(new_start + new_count) {
+                modified.push(l);
+            }
+        }
+    }
+
+    FileDiffHunks {
+        added,
+        modified,
+        deleted,
+    }
+}
+
+/// Returns concise `git blame` author & summary for a 1-based line.
+pub async fn git_line_blame(root: &Path, file_path: &Path, line: u32) -> Option<String> {
+    let range = format!("{line},{line}");
+    let out = Command::new("git")
+        .args(["blame", "-L", &range, "--porcelain", "--"])
+        .arg(file_path)
+        .current_dir(root)
+        .output()
+        .await
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut author = String::new();
+    let mut summary = String::new();
+    for l in text.lines() {
+        if let Some(a) = l.strip_prefix("author ") {
+            author = a.trim().to_string();
+        } else if let Some(s) = l.strip_prefix("summary ") {
+            summary = s.trim().to_string();
+        }
+    }
+    if author.is_empty() {
+        return None;
+    }
+    if author == "Not Committed Yet" {
+        return Some("Uncommitted change".to_string());
+    }
+    Some(format!("{author} — {summary}"))
+}
+
+/// Lists or manipulates git stashes (`list`, `push`, `pop`, `apply`, `drop`).
+pub async fn git_stash_action(
+    root: &Path,
+    action: &str,
+    message: Option<&str>,
+) -> Result<String, String> {
+    let args: Vec<String> = match action {
+        "list" => vec!["stash".into(), "list".into()],
+        "push" => {
+            let mut v = vec!["stash".into(), "push".into()];
+            if let Some(m) = message.map(str::trim).filter(|s| !s.is_empty()) {
+                v.push("-m".into());
+                v.push(m.to_string());
+            }
+            v
+        }
+        "pop" => vec!["stash".into(), "pop".into()],
+        "apply" => vec!["stash".into(), "apply".into()],
+        "drop" => vec!["stash".into(), "drop".into()],
+        _ => return Err(format!("Unsupported stash action '{action}'")),
+    };
+    let out = Command::new("git")
+        .args(&args)
+        .current_dir(root)
+        .output()
+        .await
+        .map_err(|e| format!("Failed running git stash: {e}"))?;
+    let combined = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+    .trim()
+    .to_string();
+    if !out.status.success() {
+        return Err(if combined.is_empty() {
+            "git stash failed".into()
+        } else {
+            combined
+        });
+    }
+    Ok(if combined.is_empty() {
+        "Done.".into()
+    } else {
+        combined
+    })
+}
+
+/// Lists git worktrees (`git worktree list`).
+pub async fn git_worktree_list(root: &Path) -> Result<String, String> {
+    let out = Command::new("git")
+        .args(["worktree", "list"])
+        .current_dir(root)
+        .output()
+        .await
+        .map_err(|e| format!("Failed running git worktree list: {e}"))?;
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// Lists open pull requests via `gh pr list`.
+pub async fn gh_pr_list(root: &Path) -> Result<String, String> {
+    let out = Command::new("gh")
+        .args(["pr", "list", "--limit", "15"])
+        .current_dir(root)
+        .output()
+        .await
+        .map_err(|e| format!("gh CLI unavailable: {e}"))?;
+    let combined = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+    .trim()
+    .to_string();
+    if !out.status.success() {
+        return Err(combined);
+    }
+    Ok(if combined.is_empty() {
+        "No open pull requests.".into()
+    } else {
+        combined
+    })
+}

@@ -524,6 +524,94 @@ export function GitStudioPanel(props: GitStudioPanelProps) {
             <pre class="oracle-stdout">{runLogText()}</pre>
           </Show>
         </div>
+
+        {/* Stash, Worktrees & PRs */}
+        <div class="ornate-card">
+          <h3>🧰 Stash, Worktrees &amp; Pull Requests</h3>
+          <div class="badge-row">
+            <button
+              type="button"
+              class="imperial-btn"
+              disabled={busy()}
+              onClick={() =>
+                runAction(async () => {
+                  const res = await invoke<string>("annals_stash_action", {
+                    root: props.workspaceRoot,
+                    action: "push",
+                    message: commitMsg() || null,
+                  });
+                  setRunLogText(res);
+                }, "Stashed changes")
+              }
+            >
+              Stash Push
+            </button>
+            <button
+              type="button"
+              class="imperial-btn"
+              disabled={busy()}
+              onClick={() =>
+                runAction(async () => {
+                  const res = await invoke<string>("annals_stash_action", {
+                    root: props.workspaceRoot,
+                    action: "pop",
+                    message: null,
+                  });
+                  setRunLogText(res);
+                }, "Popped stash")
+              }
+            >
+              Stash Pop
+            </button>
+            <button
+              type="button"
+              class="imperial-btn"
+              disabled={busy()}
+              onClick={() =>
+                runAction(async () => {
+                  const res = await invoke<string>("annals_stash_action", {
+                    root: props.workspaceRoot,
+                    action: "list",
+                    message: null,
+                  });
+                  setRunLogText(res);
+                })
+              }
+            >
+              Stash List
+            </button>
+            <button
+              type="button"
+              class="imperial-btn"
+              disabled={busy()}
+              onClick={() =>
+                runAction(async () => {
+                  const res = await invoke<string>("annals_worktree_list", {
+                    root: props.workspaceRoot,
+                  });
+                  setRunLogText(res);
+                })
+              }
+            >
+              Worktrees
+            </button>
+            <button
+              type="button"
+              class="imperial-btn"
+              disabled={busy()}
+              onClick={() =>
+                runAction(async () => {
+                  const res = await invoke<string>("annals_gh_pr_list", {
+                    root: props.workspaceRoot,
+                  });
+                  setRunLogText(res);
+                })
+              }
+            >
+              GH PRs
+            </button>
+          </div>
+        </div>
       </Show>
     </div>
   );

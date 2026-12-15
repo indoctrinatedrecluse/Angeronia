@@ -2,8 +2,11 @@ import { createEffect, createSignal, For, onCleanup, onMount, Show } from "solid
 import { invoke } from "@tauri-apps/api/core";
 import { EditorState, StateEffect, StateField } from "@codemirror/state";
 import {
+  crosshairCursor,
   Decoration,
   DecorationSet,
+  drawSelection,
+  dropCursor,
   EditorView,
   gutter,
   GutterMarker,
@@ -12,17 +15,34 @@ import {
   lineNumbers,
   highlightActiveLine,
   highlightActiveLineGutter,
+  rectangularSelection,
   WidgetType,
 } from "@codemirror/view";
-import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { rust } from "@codemirror/lang-rust";
 import {
   bracketMatching,
+  codeFolding,
   defaultHighlightStyle,
+  foldGutter,
+  foldKeymap,
   HighlightStyle,
+  indentOnInput,
   StreamLanguage,
   syntaxHighlighting,
 } from "@codemirror/language";
+import {
+  autocompletion,
+  closeBrackets,
+  closeBracketsKeymap,
+  CompletionContext,
+} from "@codemirror/autocomplete";
+import {
+  highlightSelectionMatches,
+  search,
+  searchKeymap,
+  selectNextOccurrence,
+} from "@codemirror/search";
 import { c, cpp } from "@codemirror/legacy-modes/mode/clike";
 import { clojure } from "@codemirror/legacy-modes/mode/clojure";
 import { css } from "@codemirror/legacy-modes/mode/css";
@@ -44,7 +64,6 @@ import { toml } from "@codemirror/legacy-modes/mode/toml";
 import { wast } from "@codemirror/legacy-modes/mode/wast";
 import { xml } from "@codemirror/legacy-modes/mode/xml";
 import { yaml } from "@codemirror/legacy-modes/mode/yaml";
-import { autocompletion, CompletionContext } from "@codemirror/autocomplete";
 import { Diagnostic, lintGutter, setDiagnostics } from "@codemirror/lint";
 import { tags } from "@lezer/highlight";
 
@@ -167,6 +186,40 @@ const coverageState = StateField.define<CoverageLinesPayload>({
   update(prev, tr) {
     for (const ef of tr.effects) {
       if (ef.is(setCoverageEffect)) return ef.value;
+    }
+    return prev;
+  },
+});
+
+class GitDiffMarker extends GutterMarker {
+  constructor(readonly kind: "add" | "mod" | "del") {
+    super();
+  }
+  toDOM() {
+    const bar = document.createElement("span");
+    bar.className = `cm-git-${this.kind}`;
+    bar.textContent = this.kind === "del" ? "▸" : "▎";
+    return bar;
+  }
+}
+
+const gitAddMarker = new GitDiffMarker("add");
+const gitModMarker = new GitDiffMarker("mod");
+const gitDelMarker = new GitDiffMarker("del");
+
+export interface GitDiffHunksPayload {
+  added: number[];
+  modified: number[];
+  deleted: number[];
+}
+
+const setGitHunksEffect = StateEffect.define<GitDiffHunksPayload>();
+
+const gitHunksState = StateField.define<GitDiffHunksPayload>({
+  create: () => ({ added: [], modified: [], deleted: [] }),
+  update(prev, tr) {
+    for (const ef of tr.effects) {
+      if (ef.is(setGitHunksEffect)) return ef.value;
     }
     return prev;
   },
@@ -445,10 +498,13 @@ interface CodeEditorProps {
   bookmarkLines?: number[];
   coveredLines?: number[];
   uncoveredLines?: number[];
+  gitHunks?: GitDiffHunksPayload;
+  activeBlame?: string | null;
   insertTextSignal?: { seq: number; text: string };
   jumpTo?: JumpTarget;
   onChange?: (value: string) => void;
   onSave?: () => void;
+  onFormatRequest?: () => void;
   onToggleBreakpoint?: (line: number) => void;
   onToggleBookmark?: (line: number) => void;
   onCursorLineChange?: (line: number) => void;
@@ -672,8 +728,19 @@ export function CodeEditor(props: CodeEditorProps) {
 
   const buildState = (doc: string, filePath: string) => {
     const extensions = [
+      EditorState.allowMultipleSelections.of(true),
+      drawSelection(),
+      dropCursor(),
+      rectangularSelection(),
+      crosshairCursor(),
+      indentOnInput(),
+      codeFolding(),
+      closeBrackets(),
+      search({ top: true }),
+      highlightSelectionMatches(),
       breakpointState,
       coverageState,
+      gitHunksState,
       gutter({
         class: "cm-bp-gutter",
         lineMarker(editorView, line) {
@@ -692,6 +759,17 @@ export function CodeEditor(props: CodeEditorProps) {
         },
       }),
       gutter({
+        class: "cm-git-gutter",
+        lineMarker(editorView, line) {
+          const lineNo = editorView.state.doc.lineAt(line.from).number;
+          const h = editorView.state.field(gitHunksState);
+          if (h.added.includes(lineNo)) return gitAddMarker;
+          if (h.modified.includes(lineNo)) return gitModMarker;
+          if (h.deleted.includes(lineNo)) return gitDelMarker;
+          return null;
+        },
+      }),
+      gutter({
         class: "cm-cov-gutter",
         lineMarker(editorView, line) {
           const lineNo = editorView.state.doc.lineAt(line.from).number;
@@ -702,6 +780,7 @@ export function CodeEditor(props: CodeEditorProps) {
         },
       }),
       lineNumbers(),
+      foldGutter(),
       lintGutter(),
       highlightActiveLineGutter(),
       highlightActiveLine(),
@@ -722,6 +801,21 @@ export function CodeEditor(props: CodeEditorProps) {
             return true;
           },
         },
+        {
+          key: "Mod-Shift-i",
+          run: () => {
+            props.onFormatRequest?.();
+            return true;
+          },
+        },
+        {
+          key: "Mod-d",
+          run: selectNextOccurrence,
+        },
+        ...closeBracketsKeymap,
+        ...foldKeymap,
+        ...searchKeymap,
+        indentWithTab,
         {
           key: "Mod-.",
           run: (editorView) => {
@@ -986,6 +1080,14 @@ export function CodeEditor(props: CodeEditorProps) {
     });
   });
 
+  createEffect(() => {
+    const hunks = props.gitHunks ?? { added: [], modified: [], deleted: [] };
+    if (!view) return;
+    view.dispatch({
+      effects: setGitHunksEffect.of(hunks),
+    });
+  });
+
   let lastInsertSeq = 0;
   createEffect(() => {
     const sig = props.insertTextSignal;
@@ -999,13 +1101,60 @@ export function CodeEditor(props: CodeEditorProps) {
     view.focus();
   });
 
+  const minimapLines = () => {
+    const lines = props.value.split("\n");
+    const step = Math.max(1, Math.ceil(lines.length / 120));
+    const sampled: { lineNo: number; widthPct: number; isDiag: boolean }[] = [];
+    const diagLines = new Set((props.diagnostics ?? []).map((d) => d.line ?? 0));
+    for (let i = 0; i < lines.length; i += step) {
+      const text = lines[i] ?? "";
+      sampled.push({
+        lineNo: i + 1,
+        widthPct: Math.min(100, Math.max(8, Math.round((text.trimEnd().length / 80) * 100))),
+        isDiag: diagLines.has(i + 1),
+      });
+    }
+    return sampled;
+  };
+
+  const jumpFromMinimap = (lineNo: number) => {
+    if (!view) return;
+    const clamped = Math.max(1, Math.min(lineNo, view.state.doc.lines));
+    const pos = view.state.doc.line(clamped).from;
+    view.dispatch({
+      selection: { anchor: pos },
+      effects: EditorView.scrollIntoView(pos, { y: "center" }),
+    });
+    view.focus();
+  };
+
   onCleanup(() => {
     view?.destroy();
   });
 
   return (
     <div class="code-editor-wrap" style={{ position: "relative", height: "100%", width: "100%" }}>
-      <div class="code-editor-host" ref={containerRef} />
+      <div style={{ display: "flex", height: "100%", width: "100%", "min-height": 0 }}>
+        <div class="code-editor-host" style={{ flex: 1, "min-width": 0 }} ref={containerRef} />
+        <div class="editor-minimap" title="Interactive Code Minimap — Click to jump">
+          <For each={minimapLines()}>
+            {(m) => (
+              <div
+                class={`minimap-bar ${m.isDiag ? "diag" : ""}`}
+                style={{ width: `${m.widthPct}%` }}
+                onClick={() => jumpFromMinimap(m.lineNo)}
+              />
+            )}
+          </For>
+        </div>
+      </div>
+      <Show when={props.activeBlame}>
+        {(blame) => (
+          <div class="editor-blame-lens" title="Active line git blame">
+            🌿 {blame()}
+          </div>
+        )}
+      </Show>
       <Show when={quickFixCoords()}>
         {(coords) => (
           <div

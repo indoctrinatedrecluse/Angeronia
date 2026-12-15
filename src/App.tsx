@@ -609,10 +609,30 @@ export function App() {
     });
   };
 
-  // Bounded Pane Resizers (±30% max of base size)
+  // Bounded Pane Resizers (±30% max of base size & capped at 30% of viewport)
   const [sidebarWidth, setSidebarWidth] = createSignal(235);
   const [oracleWidth, setOracleWidth] = createSignal(370);
   const [forgeHeight, setForgeHeight] = createSignal(270);
+  const [activeDragAxis, setActiveDragAxis] = createSignal<"sidebar" | "oracle" | "forge" | null>(null);
+
+  const clampSidebar = (w: number) => {
+    const maxW = Math.max(165, Math.min(305, Math.floor(window.innerWidth * 0.3)));
+    return Math.max(165, Math.min(maxW, w));
+  };
+  const clampOracle = (w: number) => {
+    const maxW = Math.max(259, Math.min(481, Math.floor(window.innerWidth * 0.3)));
+    return Math.max(259, Math.min(maxW, w));
+  };
+  const clampForge = (h: number) => {
+    const maxH = Math.max(189, Math.min(351, Math.floor(window.innerHeight * 0.3)));
+    return Math.max(189, Math.min(maxH, h));
+  };
+
+  const clampAllPanes = () => {
+    setSidebarWidth((w) => clampSidebar(w));
+    setOracleWidth((w) => clampOracle(w));
+    setForgeHeight((h) => clampForge(h));
+  };
 
   const startPaneDrag = (axis: "sidebar" | "oracle" | "forge", e: MouseEvent) => {
     e.preventDefault();
@@ -621,23 +641,25 @@ export function App() {
     const initSidebar = sidebarWidth();
     const initOracle = oracleWidth();
     const initForge = forgeHeight();
+    setActiveDragAxis(axis);
+    const prevCursor = document.body.style.cursor;
+    const prevSelect = document.body.style.userSelect;
+    document.body.style.cursor = axis === "forge" ? "row-resize" : "col-resize";
+    document.body.style.userSelect = "none";
 
     const onMove = (ev: MouseEvent) => {
       if (axis === "sidebar") {
-        const maxW = Math.min(305, Math.floor(window.innerWidth * 0.3));
-        const next = Math.max(165, Math.min(maxW, initSidebar + (ev.clientX - startX)));
-        setSidebarWidth(next);
+        setSidebarWidth(clampSidebar(initSidebar + (ev.clientX - startX)));
       } else if (axis === "oracle") {
-        const maxW = Math.min(481, Math.floor(window.innerWidth * 0.35));
-        const next = Math.max(259, Math.min(maxW, initOracle - (ev.clientX - startX)));
-        setOracleWidth(next);
+        setOracleWidth(clampOracle(initOracle - (ev.clientX - startX)));
       } else {
-        const maxH = Math.min(351, Math.floor(window.innerHeight * 0.35));
-        const next = Math.max(189, Math.min(maxH, initForge - (ev.clientY - startY)));
-        setForgeHeight(next);
+        setForgeHeight(clampForge(initForge - (ev.clientY - startY)));
       }
     };
     const onUp = () => {
+      setActiveDragAxis(null);
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevSelect;
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
     };
@@ -775,9 +797,12 @@ export function App() {
     };
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("keydown", onGlobalKey);
+    window.addEventListener("resize", clampAllPanes);
+    clampAllPanes();
     onCleanup(() => {
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("keydown", onGlobalKey);
+      window.removeEventListener("resize", clampAllPanes);
       unlistenFs?.();
       unlistenResize?.();
     });
@@ -2025,7 +2050,7 @@ export function App() {
         </aside>
 
         <div
-          class="pane-resizer-v"
+          class={`pane-resizer-v ${activeDragAxis() === "sidebar" ? "dragging" : ""}`}
           onMouseDown={(e) => startPaneDrag("sidebar", e)}
           title="Resize Codex Sidebar (±30%)"
         />
@@ -2227,7 +2252,7 @@ export function App() {
           </section>
 
           <div
-            class="pane-resizer-h"
+            class={`pane-resizer-h ${activeDragAxis() === "forge" ? "dragging" : ""}`}
             onMouseDown={(e) => startPaneDrag("forge", e)}
             title="Resize Forge / Terminal Deck (±30%)"
           />
@@ -2553,7 +2578,7 @@ export function App() {
         </div>
 
         <div
-          class="pane-resizer-v"
+          class={`pane-resizer-v ${activeDragAxis() === "oracle" ? "dragging" : ""}`}
           onMouseDown={(e) => startPaneDrag("oracle", e)}
           title="Resize Right Pillar (±30%)"
         />

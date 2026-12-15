@@ -2710,3 +2710,36 @@ body,
   border-color: var(--gold-bright);
   color: var(--gold-bright);
 }
+
+/* Smooth Pane Resize & Responsive Wrapping */
+.side-panel-toolbar,
+.oracle-card-head,
+.forge-actions,
+.tab-strip,
+.breadcrumb-bar,
+.status-telemetry-group,
+.badge-row {
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.codex-sidebar,
+.oracle-column,
+.workspace-main,
+.forge-deck,
+.forge-body,
+.side-panel-stack {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.imperial-btn,
+.forge-tab,
+.status-telemetry-btn,
+.gold-badge {
+  max-width: 100%;
+  white-space: normal;
+  word-break: break-word;
+}
